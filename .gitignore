@@ -1,0 +1,10 @@
+/build/
+/dist/
+/gen/
+/target/
+/node_modules/
+/.auto/
+/.ace/
+*.log
+.env
+.env.*
