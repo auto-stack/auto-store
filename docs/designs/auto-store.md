@@ -40,6 +40,17 @@
 | 确认安装计划 | Light | [03-plan-confirm-light.jpg](mockups/03-plan-confirm-light.jpg) |
 | 任务与回读对账 | Light | [04-tasks-light.jpg](mockups/04-tasks-light.jpg) |
 | 已安装应用 | Dark | [05-installed-dark.jpg](mockups/05-installed-dark.jpg) |
+| 发现（商店化 2.0） | Light | [06-discover-storefront-light.jpg](mockups/06-discover-storefront-light.jpg) |
+| 软件详情（富信息 2.0） | Light | [07-detail-rich-light.jpg](mockups/07-detail-rich-light.jpg) |
+
+### 2.1 应用商店化演进模型（PLAN-002）
+
+参考 Mac App Store、Microsoft Store 与 Flathub 的核心交互，在保持首期零虚假控件与安全门禁的前提下，按三个依赖切片推进：
+
+- **发现页 2.0（Slice A，本仓可落地）**：搜索栏附一键清空与 `host_platform` 自动适配标签；分类筛选胶囊带实时计数（`全部` / `官方可装` / `已安装` / `其他来源`）；顶部官方精选 Spotlight Banner（`Ed25519` 已验签）；主体采用 **2 列响应卡片网格** 并展示 `官方签名` / `外部源 · 只读` 信任徽章。
+- **单一状态机主按钮与自动轮询（Slice A）**：列表、Spotlight 与详情共用同一状态机（`安装` → `安装中…` → `已安装` / `待核实` / `重试`）；侧边栏显示任务/已安装计数徽章与活跃安装提示条；当存在进行中任务时按 `interval` 自动轮询 `/api/store/poll` 直至终态自动停止，空闲时零额外请求。遇提权、过期、非 `auto-pacs` 等风险仍零提交并退回「确认安装计划」审核页。
+- **富信息详情页 2.0（Slice A）**：Hero 区（图标 + 标题 + 摘要 + `官方签名 · Ed25519` 徽章 + 主状态机按钮 + `查看安装计划`）+ 4 格关键指标条（`目录版本` / `适配系统` / `安装范围` / `安全与权限`）+ 可折叠「技术与安全详情」面板 + 用户数据目录隔离提示。
+- **上游扩展切片**：Slice B 依赖 `auto-pacs` 扩展 `category`、`icon_url`、`screenshots[]`、`release_notes`、`supported_platforms[]`；Slice C 依赖 `auto-man` 提供真实字节进度（`progress_bytes / total_bytes`）、受管启动「打开」、独立「更新」页（红点徽章 + 全部更新 + 失败回滚）、保数据「卸载」与 Linux/macOS `PacsProvider`。
 
 <a id="service"></a>
 ## 3. 安装服务与状态

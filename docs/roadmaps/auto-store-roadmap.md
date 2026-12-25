@@ -17,6 +17,12 @@
 
 [AutoPacs 004–006](../../../auto-pacs/docs/roadmaps/auto-pacs-roadmap.md#phase-1) 已于 2026-12-25 完成双应用发行。[006 交付报告](../../../auto-pacs/docs/reports/006-auto-edit-pilot.md)记录了正式快照序号 2 中的 AutoScape 0.1.0 和 AutoEdit 0.5.1。Store 首次联验按 001 使用正式目录只读核对和隔离测试包安装，可用 AutoEdit 核对第二项产品。Store 尚未发布时，应用列表不出现 Store 自身。
 
+### 商店化体验升级（PLAN-002 · Slice A）
+
+- [Store PLAN-002](../plans/002-store-appstore-ux.md)（Slice A，本仓独立可做，零跨仓修改）：在 PLAN-001 基础上交付发现页 2.0（精选 Spotlight + 计数筛选胶囊 + 2 列卡片网格 + 一键清空）、侧边栏计数与活跃任务浮条、进行中任务自动轮询（`/api/store/poll`）与富信息详情页 2.0（4 格指标条 + 可折叠技术详情 + 信任徽章）。
+- **Slice B（待上游 `auto-pacs` 元数据扩展）**：分类、应用真实图标、截图画廊、更新日志与跨平台构建矩阵。
+- **Slice C（待上游 `auto-man` Phase 2–3 协议扩展）**：真实字节下载进度、已安装直达「打开」、独立「更新」页（红点徽章 / 全部更新 / 失败回滚）、保数据卸载与 Linux/macOS `PacsProvider`。
+
 ## 后续交付
 
 | 阶段 | 前置 | 退出条件 |
