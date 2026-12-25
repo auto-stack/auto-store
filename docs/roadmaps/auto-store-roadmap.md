@@ -20,8 +20,8 @@
 ### 商店化体验升级（PLAN-002 · Slice A）
 
 - [Store PLAN-002](../plans/002-store-appstore-ux.md)（Slice A，本仓独立可做，零跨仓修改）：在 PLAN-001 基础上交付发现页 2.0（精选 Spotlight + 计数筛选胶囊 + 2 列卡片网格 + 一键清空）、侧边栏计数与活跃任务浮条、进行中任务自动轮询（`/api/store/poll`）与富信息详情页 2.0（4 格指标条 + 可折叠技术详情 + 信任徽章）。
-- **Slice B（待上游 `auto-pacs` 元数据扩展）**：分类、应用真实图标、截图画廊、更新日志与跨平台构建矩阵。
-- **Slice C（待上游 `auto-man` Phase 2–3 协议扩展）**：真实字节下载进度、已安装直达「打开」、独立「更新」页（红点徽章 / 全部更新 / 失败回滚）、保数据卸载与 Linux/macOS `PacsProvider`。
+- **Slice B（已落地）**：Atom 包元数据规范、图标、分类与搜索关键词已在 `auto-pacs`、`auto-man` 与 `auto-store` 贯通；截图画廊、更新日志与跨平台构建矩阵留在后续。
+- **Slice C（推进中）**：Linux `PacsProvider` 与受管「打开」已落地；自动更新与回滚见 [Store PLAN-003](../plans/003-auto-update-ux.md)（自动检查更新、可更新徽章与筛选、一键更新/全部更新、「重启打开新版」提示与一键回滚）。真实字节下载进度与保数据卸载继续按上游能力跟进。
 
 ## 后续交付
 
