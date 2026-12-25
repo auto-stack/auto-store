@@ -18,6 +18,8 @@ pub type CatalogEntry {
     reason str
     can_install bool
     action_note str
+    install_state str
+    active_task_id str
 }
 
 pub type InventoryEntry {
@@ -56,6 +58,7 @@ pub type StoreView {
     session_error_code str
     session_error_message str
     service_base str
+    host_platform str
     query str
     catalog_revision str
     catalog_error str
@@ -101,6 +104,7 @@ fn missing_view(msg str) StoreView {
         session_error_code: "missing_config",
         session_error_message: msg,
         service_base: "",
+        host_platform: "",
         query: "",
         catalog_revision: "",
         catalog_error: "",
@@ -167,6 +171,11 @@ pub fn store_cancel_plan() StoreView {
 
 #[api(method = "POST", path = "/api/store/plan")]
 pub fn store_plan(id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/quick-install")]
+pub fn store_quick_install(id str) StoreView {
     return missing_view("未连接安装服务，零写入")
 }
 

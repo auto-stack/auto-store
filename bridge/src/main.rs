@@ -166,6 +166,17 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
             view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
             (200, view)
         }
+        ("POST", "/api/store/quick-install") => {
+            let id = parsed_body.get_str("id").unwrap_or("");
+            let res = client.quick_install(id);
+            let mut view = client.view();
+            view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
+            view.insert("code", Value::Str(res.get_str("code").unwrap_or("").into()));
+            view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
+            view.insert("task_id", Value::Str(res.get_str("task_id").unwrap_or("").into()));
+            view.insert("receipt_status", Value::Str(res.get_str("status").unwrap_or("").into()));
+            (200, view)
+        }
         ("POST", "/api/store/submit") => {
             let plan_id = parsed_body.get_str("plan_id").unwrap_or("");
             let key = parsed_body.get_str("idempotency_key");

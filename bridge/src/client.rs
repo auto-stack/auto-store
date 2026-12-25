@@ -271,6 +271,23 @@ pub struct CatalogEntryView {
     pub reason: String,
     pub can_install: bool,
     pub action_note: String,
+    pub install_state: String,
+    pub active_task_id: String,
+}
+
+pub fn current_host_platform() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        "linux" => "linux",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" | "amd64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        other => other,
+    };
+    format!("{os}/{arch}")
 }
 
 impl CatalogEntryView {
@@ -294,6 +311,8 @@ impl CatalogEntryView {
         o.insert("reason", Value::Str(self.reason.clone()));
         o.insert("can_install", Value::Bool(self.can_install));
         o.insert("action_note", Value::Str(self.action_note.clone()));
+        o.insert("install_state", Value::Str(self.install_state.clone()));
+        o.insert("active_task_id", Value::Str(self.active_task_id.clone()));
         o
     }
 }
@@ -559,6 +578,12 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
     let (can_install, action_note) =
         describe_entry_action(&provider, &scope, &availability, &ownership, &actions, &reason);
 
+    let install_state = if can_install {
+        "available".to_string()
+    } else {
+        "unavailable".to_string()
+    };
+
     CatalogEntryView {
         id,
         title,
@@ -575,6 +600,8 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         reason,
         can_install,
         action_note,
+        install_state,
+        active_task_id: String::new(),
     }
 }
 
@@ -1555,6 +1582,93 @@ impl StoreClient {
         out
     }
 
+    /// App-store-like one-click install:
+    /// 1. Rejects non-ready, unsupported, or already-installed items with 0 submits.
+    /// 2. Calls `POST /api/plan` so AutoMan selects the package matching the current host OS/arch.
+    /// 3. Auto-submits idempotently ONLY if every PLAN-001 safety guard passes
+    ///    (target whitelist, no elevation, not expired). Otherwise leaves `active_plan`
+    ///    populated so the UI opens the Plan Review warning with 0 submit calls.
+    pub fn quick_install(&self, id: &str) -> Value {
+        if id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "应用 ID 不能为空");
+        }
+        if let Err(err) = self.require_ready_port() {
+            return err;
+        }
+        {
+            let mut st = self.inner.lock().unwrap();
+            if let Some(entry) = st.entries.iter().find(|e| e.id == id).cloned() {
+                if !entry.can_install {
+                    let msg = "当前条目不支持一键安装";
+                    st.status_message = msg.into();
+                    return err_response(400, "unsupported_action", msg);
+                }
+                let already = !entry.installed_version.is_empty()
+                    || st.inventory.iter().any(|inv| {
+                        inv.provider == entry.provider
+                            && inv.package_id == entry.package_id
+                            && inv.scope == entry.scope
+                    });
+                if already {
+                    st.status_message = format!("{} 已安装", entry.title);
+                    let mut out = Value::object();
+                    out.insert("ok", Value::Bool(true));
+                    out.insert("http_status", Value::Int(200));
+                    out.insert("status", Value::Str("already_installed".into()));
+                    return out;
+                }
+            }
+        }
+
+        let _ = self.select_item(id);
+        let plan_res = self.request_plan(id);
+        if plan_res.get_bool("ok") != Some(true) {
+            return plan_res;
+        }
+
+        let (plan_id, blocked_msg) = {
+            let st = self.inner.lock().unwrap();
+            let current = now_ms();
+            match st.active_plan.as_ref() {
+                Some(plan) => {
+                    let expired = plan.expired || (plan.expires_at_ms > 0 && current >= plan.expires_at_ms);
+                    let ok = Self::plan_target_allowed(plan)
+                        && !plan.requires_elevation
+                        && !expired
+                        && !plan.plan_id.is_empty();
+                    if ok {
+                        (plan.plan_id.clone(), None)
+                    } else {
+                        (String::new(), Some(st.status_message.clone()))
+                    }
+                }
+                None => (String::new(), Some(st.status_message.clone())),
+            }
+        };
+
+        if let Some(msg) = blocked_msg {
+            return err_response(400, "confirmation_blocked", &msg);
+        }
+
+        let sub_res = self.submit_plan(&plan_id, None);
+        if sub_res.get_bool("ok") == Some(true) {
+            let platform = current_host_platform();
+            let task_id = sub_res.get_str("task_id").unwrap_or("").to_string();
+            let mut st = self.inner.lock().unwrap();
+            let verified = !task_id.is_empty()
+                && st
+                    .tasks
+                    .iter()
+                    .any(|t| t.task_id == task_id && t.verified);
+            if verified {
+                st.status_message = format!("已自动匹配 {platform} 安装包并完成安装");
+            } else {
+                st.status_message = format!("已为 {platform} 自动匹配安装包并开始安装（任务 {task_id}）");
+            }
+        }
+        sub_res
+    }
+
     pub fn reload_all(&self) -> Value {
         let _ = self.check_session();
         let ready = self.inner.lock().unwrap().session_ready;
@@ -1591,14 +1705,64 @@ impl StoreClient {
         out.insert("inventory_error", Value::Str(st.inventory_error.clone()));
         out.insert("tasks_error", Value::Str(st.tasks_error.clone()));
         out.insert("status_message", Value::Str(st.status_message.clone()));
+        out.insert("host_platform", Value::Str(current_host_platform()));
         out.insert("upstream_plan_calls", Value::Int(st.upstream_plan_calls as i64));
         out.insert("upstream_submit_calls", Value::Int(st.upstream_submit_calls as i64));
         out.insert("upstream_retry_calls", Value::Int(st.upstream_retry_calls as i64));
 
-        out.insert(
-            "entries",
-            Value::Array(st.entries.iter().map(CatalogEntryView::to_value).collect()),
-        );
+        let enriched_entries: Vec<Value> = st
+            .entries
+            .iter()
+            .map(|e| {
+                let mut view = e.clone();
+                let inv_match = st.inventory.iter().find(|inv| {
+                    inv.provider == view.provider
+                        && inv.package_id == view.package_id
+                        && inv.scope == view.scope
+                });
+                if let Some(inv) = inv_match {
+                    view.install_state = "installed".into();
+                    if view.installed_version.is_empty() {
+                        view.installed_version = inv.version.clone();
+                    }
+                } else if !view.installed_version.is_empty() {
+                    view.install_state = "installed".into();
+                } else if let Some(t) = st.tasks.iter().rev().find(|t| {
+                    t.id == view.id
+                        || (!view.package_id.is_empty()
+                            && t.target_package_id == view.package_id
+                            && t.target_provider == view.provider)
+                }) {
+                    match t.state.as_str() {
+                        "queued" | "preparing" | "running" | "reconciling" => {
+                            view.install_state = "installing".into();
+                            view.active_task_id = t.task_id.clone();
+                        }
+                        "succeeded" if t.verified => {
+                            view.install_state = "installed".into();
+                            view.active_task_id = t.task_id.clone();
+                        }
+                        "succeeded" => {
+                            view.install_state = "verifying".into();
+                            view.active_task_id = t.task_id.clone();
+                        }
+                        "failed" | "interrupted" => {
+                            view.install_state = "failed".into();
+                            if t.retryable {
+                                view.active_task_id = t.task_id.clone();
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if view.can_install {
+                    view.install_state = "available".into();
+                } else {
+                    view.install_state = "unavailable".into();
+                }
+                view.to_value()
+            })
+            .collect();
+        out.insert("entries", Value::Array(enriched_entries));
         out.insert(
             "inventory",
             Value::Array(st.inventory.iter().map(InventoryEntryView::to_value).collect()),
@@ -1952,5 +2116,142 @@ mod tests {
         let s = client.check_session();
         assert_eq!(s.get_bool("ok"), Some(false));
         assert_eq!(s.get_str("code"), Some("invalid_cred"));
+    }
+
+    #[test]
+    fn quick_install_auto_plans_submits_and_marks_installed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..6 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"auto-scape","title":"AutoScape","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"0.1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => format!(
+                        r#"{{"plan_id":"p-q1","id":"auto-scape","title":"AutoScape","op":"install","target":{{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"}},"catalog_revision":"r1","target_version":"0.1.0","requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    ),
+                    3 => r#"{"schema_version":1,"interface":"auto.install/1","task_id":"task-q1","status":"created","state":"queued"}"#.to_string(),
+                    4 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-2","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"0.1.0","ownership":"managed","install_path":"/tmp/apps/auto-scape"}]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[{"task_id":"task-q1","plan_id":"p-q1","id":"auto-scape","op":"install","state":"succeeded","target":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"},"after":{"version":"0.1.0","install_path":"/tmp/apps/auto-scape"},"failure":null,"recovered":false}]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let _ = client.query_catalog("", Some(1));
+        let res = client.quick_install("auto-scape");
+        assert_eq!(res.get_bool("ok"), Some(true));
+        assert_eq!(res.get_str("task_id"), Some("task-q1"));
+        let view = client.view();
+        assert_eq!(view.get_str("host_platform"), Some(current_host_platform().as_str()));
+        assert_eq!(view.get_i64("upstream_plan_calls"), Some(1));
+        assert_eq!(view.get_i64("upstream_submit_calls"), Some(1));
+        assert_eq!(view.get_bool("has_plan"), Some(false));
+        let entries = view.get_array("entries").unwrap();
+        assert_eq!(entries[0].get_str("install_state"), Some("installed"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn quick_install_blocks_elevation_and_expired_with_zero_submits() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"elev","title":"Elev","mapping":{"provider":"auto-pacs","package_id":"elev","scope":"user","version":"1.0"},"actions":["install"],"availability":"supported"},{"id":"exp","title":"Exp","mapping":{"provider":"auto-pacs","package_id":"exp","scope":"user","version":"1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => format!(
+                        r#"{{"plan_id":"p-elev","id":"elev","title":"Elev","op":"install","target":{{"provider":"auto-pacs","package_id":"elev","scope":"user","source":"s"}},"catalog_revision":"r1","requires_elevation":true,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    ),
+                    _ => format!(
+                        r#"{{"plan_id":"p-exp","id":"exp","title":"Exp","op":"install","target":{{"provider":"auto-pacs","package_id":"exp","scope":"user","source":"s"}},"catalog_revision":"r1","requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() - 1000
+                    ),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let _ = client.query_catalog("", Some(1));
+
+        let r1 = client.quick_install("elev");
+        assert_eq!(r1.get_bool("ok"), Some(false));
+        assert_eq!(r1.get_str("code"), Some("confirmation_blocked"));
+        assert_eq!(client.view().get_bool("has_plan"), Some(true));
+
+        let r2 = client.quick_install("exp");
+        assert_eq!(r2.get_bool("ok"), Some(false));
+        assert_eq!(r2.get_str("code"), Some("confirmation_blocked"));
+        assert_eq!(client.view().get_bool("has_plan"), Some(true));
+        assert_eq!(client.view().get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn quick_install_blocks_non_pacs_with_zero_upstream_calls() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = if idx == 0 {
+                    r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string()
+                } else {
+                    r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"cpp-tool","title":"C++","mapping":{"provider":"winget","package_id":"Vendor.Cpp","scope":"user","version":"1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string()
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let _ = client.query_catalog("", Some(1));
+
+        let res = client.quick_install("cpp-tool");
+        assert_eq!(res.get_bool("ok"), Some(false));
+        assert_eq!(res.get_str("code"), Some("unsupported_action"));
+        let view = client.view();
+        assert_eq!(view.get_i64("upstream_plan_calls"), Some(0));
+        assert_eq!(view.get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
     }
 }

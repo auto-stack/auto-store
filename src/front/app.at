@@ -7,7 +7,7 @@
 // - No unimplemented open/update/uninstall/cancel/percentage controls
 // - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
 
-use back.api: store_reload, store_search, store_select, store_cancel_plan, store_plan, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use back.api: store_reload, store_search, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
 style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center gap-2.5 bg-primary/10 text-primary text-sm font-medium"
@@ -86,6 +86,7 @@ widget App {
         var session_badge_text str = "等待连接"
         var session_error_message str = ""
         var service_base str = ""
+        var host_platform str = ""
         var query str = ""
         var query_rev int = 0
         var catalog_revision str = ""
@@ -145,6 +146,7 @@ widget App {
             .session_badge_text = session_badge(v.session_ready, v.session_state)
             .session_error_message = v.session_error_message
             .service_base = v.service_base
+            .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
@@ -165,6 +167,7 @@ widget App {
             .session_badge_text = session_badge(v.session_ready, v.session_state)
             .session_error_message = v.session_error_message
             .service_base = v.service_base
+            .host_platform = v.host_platform
             .inventory = v.inventory
             .tasks = v.tasks
             .inventory_error = v.inventory_error
@@ -179,6 +182,7 @@ widget App {
             .session_badge_text = session_badge(v.session_ready, v.session_state)
             .session_error_message = v.session_error_message
             .service_base = v.service_base
+            .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
@@ -220,6 +224,7 @@ widget App {
             .session_badge_text = session_badge(v.session_ready, v.session_state)
             .session_error_message = v.session_error_message
             .service_base = v.service_base
+            .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
@@ -237,6 +242,7 @@ widget App {
             .session_badge_text = session_badge(v.session_ready, v.session_state)
             .session_error_message = v.session_error_message
             .service_base = v.service_base
+            .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
@@ -325,41 +331,38 @@ widget App {
             .status_message = v.status_message
         }
         .QuickInstall(id) -> {
-            let s = store_select(id).wait
-            .selected_id = s.selected_id
-            .has_selected = s.has_selected
-            .selected_title = s.selected_title
-            .selected_provider = s.selected_provider
-            .selected_package_id = s.selected_package_id
-            .selected_scope = s.selected_scope
-            .selected_version = s.selected_version
-            .selected_can_install = s.selected_can_install
-            .selected_action_note = s.selected_action_note
-            .status_message = s.status_message
-            if s.has_selected && s.selected_can_install {
-                .detail_open = true
-                let v = store_plan(id).wait
-                .has_plan = v.has_plan
-                .plan_id = v.plan_id
-                .plan_target_id = v.plan_target_id
-                .plan_title = v.plan_title
-                .plan_provider = v.plan_provider
-                .plan_source = v.plan_source
-                .plan_catalog_revision = v.plan_catalog_revision
-                .plan_version = v.plan_version
-                .plan_install_path = v.plan_install_path
-                .plan_size_label = v.plan_size_label
-                .plan_requires_elevation = v.plan_requires_elevation
-                .plan_expired = v.plan_expired
-                .plan_can_confirm = v.plan_can_confirm
-                .status_message = v.status_message
-            } else {
-                .has_plan = false
-                .plan_source = ""
-                .plan_catalog_revision = ""
-                .plan_can_confirm = false
-                .detail_open = s.has_selected
-            }
+            let v = store_quick_install(id).wait
+            .host_platform = v.host_platform
+            .entries = v.entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .inventory_error = v.inventory_error
+            .tasks_error = v.tasks_error
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_action_note = v.selected_action_note
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_target_id = v.plan_target_id
+            .plan_title = v.plan_title
+            .plan_provider = v.plan_provider
+            .plan_source = v.plan_source
+            .plan_catalog_revision = v.plan_catalog_revision
+            .plan_version = v.plan_version
+            .plan_install_path = v.plan_install_path
+            .plan_size_label = v.plan_size_label
+            .plan_requires_elevation = v.plan_requires_elevation
+            .plan_expired = v.plan_expired
+            .plan_can_confirm = v.plan_can_confirm
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+            .detail_open = v.has_plan
         }
         .OpenDetail -> {
             var target_id str = .selected_id
@@ -888,7 +891,11 @@ widget App {
                                 row {
                                     style: "items-center justify-between gap-2 pb-1"
                                     text "发现软件" { style: page_title }
-                                    text "首期支持 auto-pacs 用户级安装" { style: caption_text }
+                                    if .host_platform != "" {
+                                        text "当前系统 " + .host_platform + " · 自动匹配适配安装包" { style: caption_text }
+                                    } else {
+                                        text "自动匹配当前系统安装包" { style: caption_text }
+                                    }
                                 }
 
                                 if .catalog_error != "" {
@@ -939,15 +946,36 @@ widget App {
                                             }
                                             row {
                                                 style: "items-center gap-2 shrink-0"
-                                                if e.can_install {
+                                                if e.install_state == "installed" {
+                                                    text "已安装" { style: pill_ok }
+                                                } else if e.install_state == "installing" {
+                                                    text "安装中…" { style: pill_primary }
+                                                    button "查看任务" {
+                                                        onclick: .TabTasks
+                                                        style: secondary_btn
+                                                    }
+                                                } else if e.install_state == "verifying" {
+                                                    text "待核实" { style: pill_warn }
+                                                    button "查看任务" {
+                                                        onclick: .TabTasks
+                                                        style: secondary_btn
+                                                    }
+                                                } else if e.install_state == "failed" && e.active_task_id != "" {
+                                                    button {
+                                                        onclick: .RetryTask(e.active_task_id)
+                                                        style: secondary_btn
+                                                        icon (name: "rotate-cw", size: 13)
+                                                        text "重试" { style: "text-sm" }
+                                                    }
+                                                } else if e.can_install {
                                                     button {
                                                         onclick: .QuickInstall(e.id)
                                                         style: primary_btn
                                                         icon (name: "download", size: 14)
-                                                        text "下载安装" { style: "text-sm font-medium" }
+                                                        text "安装" { style: "text-sm font-medium" }
                                                     }
                                                 }
-                                                button "查看详情" {
+                                                button "详情" {
                                                     onclick: .SelectItem(e.id)
                                                     style: secondary_btn
                                                 }
