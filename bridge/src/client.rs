@@ -269,10 +269,12 @@ pub struct CatalogEntryView {
     pub scope: String,
     pub version: String,
     pub installed_version: String,
+    pub previous_version: String,
     pub ownership: String,
     pub actions: Vec<String>,
     pub reason: String,
     pub can_install: bool,
+    pub can_update: bool,
     pub action_note: String,
     pub install_state: String,
     pub active_task_id: String,
@@ -309,6 +311,7 @@ impl CatalogEntryView {
         o.insert("scope", Value::Str(self.scope.clone()));
         o.insert("version", Value::Str(self.version.clone()));
         o.insert("installed_version", Value::Str(self.installed_version.clone()));
+        o.insert("previous_version", Value::Str(self.previous_version.clone()));
         o.insert("ownership", Value::Str(self.ownership.clone()));
         o.insert(
             "actions",
@@ -316,6 +319,7 @@ impl CatalogEntryView {
         );
         o.insert("reason", Value::Str(self.reason.clone()));
         o.insert("can_install", Value::Bool(self.can_install));
+        o.insert("can_update", Value::Bool(self.can_update));
         o.insert("action_note", Value::Str(self.action_note.clone()));
         o.insert("install_state", Value::Str(self.install_state.clone()));
         o.insert("active_task_id", Value::Str(self.active_task_id.clone()));
@@ -330,6 +334,7 @@ pub struct InventoryEntryView {
     pub source: String,
     pub scope: String,
     pub version: String,
+    pub previous_version: String,
     pub ownership: String,
     pub install_path: String,
 }
@@ -342,6 +347,7 @@ impl InventoryEntryView {
         o.insert("source", Value::Str(self.source.clone()));
         o.insert("scope", Value::Str(self.scope.clone()));
         o.insert("version", Value::Str(self.version.clone()));
+        o.insert("previous_version", Value::Str(self.previous_version.clone()));
         o.insert("ownership", Value::Str(self.ownership.clone()));
         o.insert("install_path", Value::Str(self.install_path.clone()));
         o
@@ -496,39 +502,53 @@ fn describe_entry_action(
     ownership: &str,
     actions: &[String],
     reason: &str,
-) -> (bool, String) {
+    installed_version: &str,
+    target_version: &str,
+) -> (bool, bool, String) {
     let has_install = actions.iter().any(|a| a == "install");
+    let has_update = actions.iter().any(|a| a == "update");
     if ownership == "system" {
-        return (false, "系统预装项（只读）".into());
+        return (false, false, "系统预装项（只读）".into());
     }
     if ownership == "external" {
-        return (false, "外部管理应用（只读）".into());
+        return (false, false, "外部管理应用（只读）".into());
     }
     if availability == "unsupported" {
         if reason == "platform_unsupported" {
-            return (false, "当前系统暂不支持（仅发布其他平台包）".into());
+            return (false, false, "当前系统暂不支持（仅发布其他平台包）".into());
         }
-        return (false, format!("当前平台不支持{}", reason_suffix(reason)));
+        return (false, false, format!("当前平台不支持{}", reason_suffix(reason)));
     }
     if availability == "unavailable" {
-        return (false, format!("暂不可用{}", reason_suffix(reason)));
+        return (false, false, format!("暂不可用{}", reason_suffix(reason)));
     }
     if provider != "auto-pacs" {
         if provider.is_empty() {
-            return (false, "缺少来源信息，首期仅支持 auto-pacs 用户应用".into());
+            return (false, false, "缺少来源信息，仅支持 auto-pacs 用户应用".into());
         }
         return (
             false,
-            format!("来源为 {provider}（只读，首期仅写入 auto-pacs 用户应用）"),
+            false,
+            format!("来源为 {provider}（只读，仅写入 auto-pacs 用户应用）"),
         );
     }
     if scope != "user" {
-        return (false, format!("范围为 {scope}（首期仅支持用户级安装）"));
+        return (false, false, format!("范围为 {scope}（仅支持用户级安装与更新）"));
+    }
+    if ownership == "managed" && !installed_version.is_empty() {
+        if has_update && !target_version.is_empty() && target_version != installed_version {
+            return (
+                false,
+                true,
+                "有新版本可更新（更新期间不影响正在运行的旧版）".into(),
+            );
+        }
+        return (false, false, "已是最新版本".into());
     }
     if !has_install {
-        return (false, format!("无安装动作{}", reason_suffix(reason)));
+        return (false, false, format!("无安装动作{}", reason_suffix(reason)));
     }
-    (true, "可通过 auto-pacs 用户级安装".into())
+    (true, false, "可通过 auto-pacs 用户级安装".into())
 }
 
 fn reason_suffix(reason: &str) -> String {
@@ -578,6 +598,10 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         .and_then(|i| i.get_str("version"))
         .unwrap_or("")
         .to_string();
+    let previous_version = installed
+        .and_then(|i| i.get_str("previous_version"))
+        .unwrap_or("")
+        .to_string();
     let ownership = installed
         .and_then(|i| i.get_str("ownership"))
         .unwrap_or("")
@@ -593,10 +617,22 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         })
         .unwrap_or_default();
 
-    let (can_install, action_note) =
-        describe_entry_action(&provider, &scope, &availability, &ownership, &actions, &reason);
+    let (can_install, can_update, action_note) = describe_entry_action(
+        &provider,
+        &scope,
+        &availability,
+        &ownership,
+        &actions,
+        &reason,
+        &installed_version,
+        &version,
+    );
 
-    let install_state = if can_install {
+    let install_state = if can_update {
+        "update_available".to_string()
+    } else if !installed_version.is_empty() {
+        "installed".to_string()
+    } else if can_install {
         "available".to_string()
     } else {
         "unavailable".to_string()
@@ -616,10 +652,12 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         scope,
         version,
         installed_version,
+        previous_version,
         ownership,
         actions,
         reason,
         can_install,
+        can_update,
         action_note,
         install_state,
         active_task_id: String::new(),
@@ -633,6 +671,7 @@ fn parse_inventory_entry(v: &Value) -> InventoryEntryView {
         source: v.get_str("source").unwrap_or("").to_string(),
         scope: v.get_str("scope").unwrap_or("").to_string(),
         version: v.get_str("version").unwrap_or("").to_string(),
+        previous_version: v.get_str("previous_version").unwrap_or("").to_string(),
         ownership: v.get_str("ownership").unwrap_or("").to_string(),
         install_path: v.get_str("install_path").unwrap_or("").to_string(),
     }
@@ -739,7 +778,8 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         .unwrap_or(false);
     let recovered = v.get_bool("recovered").unwrap_or(false);
 
-    let (reconciled_label, verified) = reconcile_task(
+    let (reconciled_label, verified) = reconcile_task_for_op(
+        &op,
         &state,
         &target_provider,
         &target_package_id,
@@ -768,6 +808,28 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         reconciled_label,
         verified,
     }
+}
+
+pub fn reconcile_task_for_op(
+    op: &str,
+    state: &str,
+    provider: &str,
+    package_id: &str,
+    scope: &str,
+    version: &str,
+    install_path: &str,
+    inventory: &[InventoryEntryView],
+) -> (String, bool) {
+    let (label, verified) =
+        reconcile_task(state, provider, package_id, scope, version, install_path, inventory);
+    if op == "update" {
+        return match state {
+            "succeeded" if verified => ("更新完成".into(), true),
+            "failed" => ("更新失败".into(), false),
+            _ => (label, verified),
+        };
+    }
+    (label, verified)
 }
 
 pub fn reconcile_task(
@@ -1171,7 +1233,8 @@ impl StoreClient {
             // Re-reconcile any loaded tasks against the fresh inventory snapshot.
             let inv = st.inventory.clone();
             for task in &mut st.tasks {
-                let (label, verified) = reconcile_task(
+                let (label, verified) = reconcile_task_for_op(
+                    &task.op,
                     &task.state,
                     &task.target_provider,
                     &task.target_package_id,
@@ -1314,42 +1377,65 @@ impl StoreClient {
     }
 
     fn plan_target_allowed(plan: &PlanView) -> bool {
-        plan.op == "install" && plan.provider == "auto-pacs" && plan.scope == "user"
+        (plan.op == "install" || plan.op == "update")
+            && plan.provider == "auto-pacs"
+            && plan.scope == "user"
     }
 
     fn plan_status_message(plan: &PlanView, is_retry: bool) -> String {
         if !Self::plan_target_allowed(plan) {
             return format!(
-                "首期仅允许 auto-pacs 用户级安装（收到 op={} provider={} scope={}），已阻止提交",
+                "仅允许 auto-pacs 用户级安装或更新（收到 op={} provider={} scope={}），已阻止提交",
                 plan.op, plan.provider, plan.scope
             );
         }
         if plan.requires_elevation {
-            return "该计划需要提权：首期禁止意外提权，已阻止提交".into();
+            return "该计划需要提权：禁止意外提权，已阻止提交".into();
         }
         if plan.expired {
             return "计划已过期，请重新预览".into();
         }
         if is_retry {
             format!("已生成重试预览 {}（须再次确认后才会提交）", plan.plan_id)
+        } else if plan.op == "update" {
+            format!("已生成更新计划：{}（确认后才会提交）", plan.plan_id)
         } else {
             format!("已生成安装计划：{}（确认后才会提交）", plan.plan_id)
         }
     }
 
     pub fn request_plan(&self, id: &str) -> Value {
+        self.request_plan_for_op(id, "install")
+    }
+
+    pub fn request_plan_for_op(&self, id: &str, op: &str) -> Value {
         if id.trim().is_empty() {
             return err_response(400, "invalid_argument", "id 不能为空");
         }
+        let op = match op.trim() {
+            "update" => "update",
+            "install" => "install",
+            other => {
+                return err_response(
+                    400,
+                    "invalid_argument",
+                    &format!("不支持的操作 `{other}`（仅支持 install 或 update）"),
+                )
+            }
+        };
         let (port, cred) = match self.require_ready_port() {
             Ok(p) => p,
             Err(err) => return err,
         };
-        // First-phase write boundary: only auto-pacs user applications are planned.
         let epoch = {
             let mut st = self.inner.lock().unwrap();
             if let Some(entry) = st.entries.iter().find(|e| e.id == id) {
-                if !entry.can_install {
+                let allowed = if op == "update" {
+                    entry.can_update
+                } else {
+                    entry.can_install
+                };
+                if !allowed {
                     return err_response(403, "unsupported_action", &entry.action_note);
                 }
             }
@@ -1362,7 +1448,7 @@ impl StoreClient {
         body.insert("interface_version", Value::Str(INTERFACE.into()));
         body.insert("cred", Value::Str(cred.clone()));
         body.insert("id", Value::Str(id.to_string()));
-        body.insert("op", Value::Str("install".into()));
+        body.insert("op", Value::Str(op.into()));
         body.insert("scope", Value::Str("user".into()));
         let resp = match send_http(
             port,
@@ -1691,6 +1777,194 @@ impl StoreClient {
         sub_res
     }
 
+    /// One-click update for a single managed AutoPacs application with a newer version.
+    /// Runs in an isolated `versions/<ver>/` directory so running older versions stay safe.
+    pub fn quick_update(&self, id: &str) -> Value {
+        if id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "应用 ID 不能为空");
+        }
+        if let Err(err) = self.require_ready_port() {
+            return err;
+        }
+        let (target_title, target_version) = {
+            let mut st = self.inner.lock().unwrap();
+            match st.entries.iter().find(|e| e.id == id).cloned() {
+                Some(entry) if entry.can_update => (entry.title, entry.version),
+                Some(_) => {
+                    let msg = "当前应用没有可安装的新版本";
+                    st.status_message = msg.into();
+                    return err_response(400, "unsupported_action", msg);
+                }
+                None => {
+                    let msg = format!("未在目录中找到应用 {id}");
+                    st.status_message = msg.clone();
+                    return err_response(404, "unknown_id", &msg);
+                }
+            }
+        };
+
+        let _ = self.select_item(id);
+        let plan_res = self.request_plan_for_op(id, "update");
+        if plan_res.get_bool("ok") != Some(true) {
+            return plan_res;
+        }
+
+        let (plan_id, blocked_msg) = {
+            let st = self.inner.lock().unwrap();
+            let current = now_ms();
+            match st.active_plan.as_ref() {
+                Some(plan) => {
+                    let expired =
+                        plan.expired || (plan.expires_at_ms > 0 && current >= plan.expires_at_ms);
+                    let ok = Self::plan_target_allowed(plan)
+                        && !plan.requires_elevation
+                        && !expired
+                        && !plan.plan_id.is_empty();
+                    if ok {
+                        (plan.plan_id.clone(), None)
+                    } else {
+                        (String::new(), Some(st.status_message.clone()))
+                    }
+                }
+                None => (String::new(), Some(st.status_message.clone())),
+            }
+        };
+        if let Some(msg) = blocked_msg {
+            return err_response(400, "confirmation_blocked", &msg);
+        }
+
+        let sub_res = self.submit_plan(&plan_id, None);
+        if sub_res.get_bool("ok") == Some(true) {
+            let q = self.inner.lock().unwrap().query.clone();
+            let _ = self.query_catalog(&q, None);
+            let _ = self.refresh_inventory();
+            let _ = self.refresh_tasks();
+            let task_id = sub_res.get_str("task_id").unwrap_or("").to_string();
+            let mut st = self.inner.lock().unwrap();
+            let verified = !task_id.is_empty()
+                && st
+                    .tasks
+                    .iter()
+                    .any(|t| t.task_id == task_id && t.verified);
+            if verified {
+                st.status_message = format!("已更新 {target_title} 至 v{target_version} · 重启打开新版");
+            } else {
+                st.status_message = format!("正在后台更新 {target_title}（不影响运行中的旧版）");
+            }
+        }
+        sub_res
+    }
+
+    /// Sequentially trigger updates for every entry currently marked `can_update`.
+    pub fn update_all(&self) -> Value {
+        if let Err(err) = self.require_ready_port() {
+            return err;
+        }
+        let ids: Vec<String> = {
+            let st = self.inner.lock().unwrap();
+            st.entries
+                .iter()
+                .filter(|e| e.can_update)
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        if ids.is_empty() {
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = "所有已安装应用均已是最新版本".into();
+            let mut out = Value::object();
+            out.insert("ok", Value::Bool(true));
+            out.insert("http_status", Value::Int(200));
+            out.insert("updated", Value::Int(0));
+            out.insert("failed", Value::Int(0));
+            return out;
+        }
+        let mut updated = 0i64;
+        let mut failed = 0i64;
+        let mut last_err = String::new();
+        for id in ids {
+            let res = self.quick_update(&id);
+            if res.get_bool("ok") == Some(true) {
+                updated += 1;
+            } else {
+                failed += 1;
+                last_err = res.get_str("message").unwrap_or("更新失败").to_string();
+            }
+        }
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = if failed == 0 {
+                format!("已提交 {updated} 项应用更新 · 重启对应应用即可使用新版")
+            } else {
+                format!("已提交 {updated} 项更新，{failed} 项失败：{last_err}")
+            };
+        }
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(failed == 0));
+        out.insert("http_status", Value::Int(if failed == 0 { 200 } else { 400 }));
+        out.insert("updated", Value::Int(updated));
+        out.insert("failed", Value::Int(failed));
+        out
+    }
+
+    /// Roll back a managed AutoPacs application to its recorded previous version via `POST /api/rollback`.
+    pub fn rollback_app(&self, id: &str) -> Value {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return err_response(400, "invalid_argument", "应用 ID 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        let mut body = Value::object();
+        body.insert("interface_version", Value::Str(INTERFACE.into()));
+        body.insert("cred", Value::Str(cred.clone()));
+        body.insert("id", Value::Str(trimmed.to_string()));
+        let resp = match send_http(
+            port,
+            "POST",
+            "/api/rollback",
+            None,
+            Some(&body.to_json()),
+            self.config.timeout,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("回滚失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.status_message = msg.clone();
+                return err_response(0, "rollback_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = format!("回滚失败：{msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let to_version = parsed.get_str("to_version").unwrap_or("").to_string();
+        let from_version = parsed.get_str("from_version").unwrap_or("").to_string();
+        let q = self.inner.lock().unwrap().query.clone();
+        let _ = self.query_catalog(&q, None);
+        let _ = self.refresh_inventory();
+        let _ = self.refresh_tasks();
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = format!("已回滚 {trimmed} 至 v{to_version} · 重启打开该版本");
+        }
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("id", Value::Str(trimmed.to_string()));
+        out.insert("from_version", Value::Str(from_version));
+        out.insert("to_version", Value::Str(to_version));
+        out
+    }
+
     /// Launch an installed managed AutoPacs application through `POST /api/launch`.
     pub fn launch_app(&self, id: &str) -> Value {
         let trimmed = id.trim();
@@ -1765,7 +2039,7 @@ impl StoreClient {
 
     pub fn set_filter(&self, filter: &str) -> Value {
         let normalized = match filter.trim() {
-            "installable" | "installed" | "other" => filter.trim().to_string(),
+            "updates" | "installable" | "installed" | "other" => filter.trim().to_string(),
             _ => "all".to_string(),
         };
         {
@@ -1778,8 +2052,18 @@ impl StoreClient {
     pub fn poll_status(&self) -> Value {
         let ready = self.inner.lock().unwrap().session_ready;
         if ready {
+            let q = self.inner.lock().unwrap().query.clone();
             let _ = self.refresh_inventory();
             let _ = self.refresh_tasks();
+            let active = self.inner.lock().unwrap().tasks.iter().any(|t| {
+                matches!(
+                    t.state.as_str(),
+                    "queued" | "preparing" | "running" | "reconciling"
+                )
+            });
+            if !active {
+                let _ = self.query_catalog(&q, None);
+            }
         }
         self.view()
     }
@@ -1792,6 +2076,13 @@ impl StoreClient {
             let _ = self.query_catalog(&q, None);
             let _ = self.refresh_inventory();
             let _ = self.refresh_tasks();
+            let updates = self.inner.lock().unwrap().entries.iter().filter(|e| e.can_update).count();
+            if updates > 0 {
+                let mut st = self.inner.lock().unwrap();
+                if st.catalog_error.is_empty() && st.inventory_error.is_empty() && st.tasks_error.is_empty() {
+                    st.status_message = format!("检查完成：发现 {updates} 个应用可更新");
+                }
+            }
         }
         self.view()
     }
@@ -1835,24 +2126,56 @@ impl StoreClient {
                         && inv.package_id == view.package_id
                         && inv.scope == view.scope
                 });
-                if let Some(inv) = inv_match {
-                    view.install_state = "installed".into();
-                    if view.installed_version.is_empty() {
-                        view.installed_version = inv.version.clone();
-                    }
-                } else if !view.installed_version.is_empty() {
-                    view.install_state = "installed".into();
-                } else if let Some(t) = st.tasks.iter().rev().find(|t| {
+                let latest_task = st.tasks.iter().rev().find(|t| {
                     t.id == view.id
                         || (!view.package_id.is_empty()
                             && t.target_package_id == view.package_id
                             && t.target_provider == view.provider)
-                }) {
+                });
+                let latest_active = latest_task.filter(|t| {
+                    matches!(
+                        t.state.as_str(),
+                        "queued" | "preparing" | "running" | "reconciling"
+                    )
+                });
+                if let Some(inv) = inv_match {
+                    if !inv.version.is_empty() {
+                        view.installed_version = inv.version.clone();
+                    }
+                    if !inv.previous_version.is_empty() || view.previous_version.is_empty() {
+                        view.previous_version = inv.previous_version.clone();
+                    }
+                    if view.ownership.is_empty() {
+                        view.ownership = inv.ownership.clone();
+                    }
+                }
+                if let Some(t) = latest_active {
+                    view.install_state = if t.op == "update" {
+                        "updating".into()
+                    } else {
+                        "installing".into()
+                    };
+                    view.active_task_id = t.task_id.clone();
+                } else if inv_match.is_some() || !view.installed_version.is_empty() {
+                    let managed = inv_match
+                        .map(|inv| inv.ownership == "managed")
+                        .unwrap_or(view.ownership == "managed");
+                    let has_update = managed
+                        && view.provider == "auto-pacs"
+                        && view.scope == "user"
+                        && view.availability == "supported"
+                        && view.actions.iter().any(|a| a == "update")
+                        && !view.version.is_empty()
+                        && !view.installed_version.is_empty()
+                        && view.version != view.installed_version;
+                    view.can_update = has_update;
+                    view.install_state = if has_update {
+                        "update_available".into()
+                    } else {
+                        "installed".into()
+                    };
+                } else if let Some(t) = latest_task {
                     match t.state.as_str() {
-                        "queued" | "preparing" | "running" | "reconciling" => {
-                            view.install_state = "installing".into();
-                            view.active_task_id = t.task_id.clone();
-                        }
                         "succeeded" if t.verified => {
                             view.install_state = "installed".into();
                             view.active_task_id = t.task_id.clone();
@@ -1879,10 +2202,14 @@ impl StoreClient {
             .collect();
 
         let active_filter = match st.active_filter.as_str() {
-            "installable" | "installed" | "other" => st.active_filter.as_str(),
+            "updates" | "installable" | "installed" | "other" => st.active_filter.as_str(),
             _ => "all",
         };
         let count_all = all_entries.len();
+        let count_updates = all_entries
+            .iter()
+            .filter(|e| matches!(e.install_state.as_str(), "update_available" | "updating"))
+            .count();
         let count_installable = all_entries
             .iter()
             .filter(|e| {
@@ -1894,7 +2221,12 @@ impl StoreClient {
             .count();
         let count_installed = all_entries
             .iter()
-            .filter(|e| e.install_state == "installed")
+            .filter(|e| {
+                matches!(
+                    e.install_state.as_str(),
+                    "installed" | "update_available" | "updating"
+                )
+            })
             .count();
         let count_other = all_entries
             .iter()
@@ -1903,11 +2235,15 @@ impl StoreClient {
         let visible_entries: Vec<Value> = all_entries
             .iter()
             .filter(|e| match active_filter {
+                "updates" => matches!(e.install_state.as_str(), "update_available" | "updating"),
                 "installable" => matches!(
                     e.install_state.as_str(),
                     "available" | "installing" | "verifying" | "failed"
                 ),
-                "installed" => e.install_state == "installed",
+                "installed" => matches!(
+                    e.install_state.as_str(),
+                    "installed" | "update_available" | "updating"
+                ),
                 "other" => e.install_state == "unavailable",
                 _ => true,
             })
@@ -1927,6 +2263,7 @@ impl StoreClient {
         let tasks_count = st.tasks.len() as i64;
         let active_tasks_count = active_tasks.len() as i64;
         let installed_count = st.inventory.len() as i64;
+        let updates_count = count_updates as i64;
         let tasks_count_label = if tasks_count > 0 {
             tasks_count.to_string()
         } else {
@@ -1937,8 +2274,17 @@ impl StoreClient {
         } else {
             String::new()
         };
+        let updates_count_label = if updates_count > 0 {
+            updates_count.to_string()
+        } else {
+            String::new()
+        };
         let active_task_summary = if active_tasks_count == 1 {
-            format!("正在安装 {}…", active_tasks[0].id)
+            if active_tasks[0].op == "update" {
+                format!("正在更新 {}…", active_tasks[0].id)
+            } else {
+                format!("正在安装 {}…", active_tasks[0].id)
+            }
         } else if active_tasks_count > 1 {
             format!("正在执行 {active_tasks_count} 项任务…")
         } else {
@@ -1947,7 +2293,8 @@ impl StoreClient {
 
         let featured = all_entries
             .iter()
-            .find(|e| e.provider == "auto-pacs")
+            .find(|e| e.can_update)
+            .or_else(|| all_entries.iter().find(|e| e.provider == "auto-pacs"))
             .or_else(|| all_entries.first());
 
         out.insert("active_filter", Value::Str(active_filter.to_string()));
@@ -1959,10 +2306,16 @@ impl StoreClient {
         out.insert("tasks_count", Value::Int(tasks_count));
         out.insert("active_tasks_count", Value::Int(active_tasks_count));
         out.insert("installed_count", Value::Int(installed_count));
+        out.insert("updates_count", Value::Int(updates_count));
         out.insert("tasks_count_label", Value::Str(tasks_count_label));
         out.insert("installed_count_label", Value::Str(installed_count_label));
+        out.insert("updates_count_label", Value::Str(updates_count_label));
         out.insert("active_task_summary", Value::Str(active_task_summary));
         out.insert("filter_all_label", Value::Str(format!("全部 ({count_all})")));
+        out.insert(
+            "filter_updates_label",
+            Value::Str(format!("可更新 ({count_updates})")),
+        );
         out.insert(
             "filter_installable_label",
             Value::Str(format!("官方可装 ({count_installable})")),
@@ -2015,6 +2368,18 @@ impl StoreClient {
         out.insert(
             "featured_can_install",
             Value::Bool(featured.map(|e| e.can_install).unwrap_or(false)),
+        );
+        out.insert(
+            "featured_can_update",
+            Value::Bool(featured.map(|e| e.can_update).unwrap_or(false)),
+        );
+        out.insert(
+            "featured_installed_version",
+            Value::Str(featured.map(|e| e.installed_version.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_previous_version",
+            Value::Str(featured.map(|e| e.previous_version.clone()).unwrap_or_default()),
         );
         out.insert(
             "featured_install_state",
@@ -2087,6 +2452,28 @@ impl StoreClient {
             Value::Bool(selected.as_ref().map(|e| e.can_install).unwrap_or(false)),
         );
         out.insert(
+            "selected_can_update",
+            Value::Bool(selected.as_ref().map(|e| e.can_update).unwrap_or(false)),
+        );
+        out.insert(
+            "selected_installed_version",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.installed_version.clone())
+                    .unwrap_or_default(),
+            ),
+        );
+        out.insert(
+            "selected_previous_version",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.previous_version.clone())
+                    .unwrap_or_default(),
+            ),
+        );
+        out.insert(
             "selected_action_note",
             Value::Str(selected.as_ref().map(|e| e.action_note.clone()).unwrap_or_default()),
         );
@@ -2107,12 +2494,14 @@ impl StoreClient {
         });
         out.insert("has_plan", Value::Bool(plan.is_some()));
         out.insert("plan_id", Value::Str(plan.as_ref().map(|p| p.plan_id.clone()).unwrap_or_default()));
+        out.insert("plan_op", Value::Str(plan.as_ref().map(|p| p.op.clone()).unwrap_or_default()));
         out.insert("plan_target_id", Value::Str(plan.as_ref().map(|p| p.id.clone()).unwrap_or_default()));
         out.insert("plan_title", Value::Str(plan.as_ref().map(|p| p.title.clone()).unwrap_or_default()));
         out.insert("plan_provider", Value::Str(plan.as_ref().map(|p| p.provider.clone()).unwrap_or_default()));
         out.insert("plan_source", Value::Str(plan.as_ref().map(|p| p.source.clone()).unwrap_or_default()));
         out.insert("plan_catalog_revision", Value::Str(plan.as_ref().map(|p| p.catalog_revision.clone()).unwrap_or_default()));
         out.insert("plan_version", Value::Str(plan.as_ref().map(|p| p.target_version.clone()).unwrap_or_default()));
+        out.insert("plan_current_version", Value::Str(plan.as_ref().map(|p| p.current_version.clone()).unwrap_or_default()));
         out.insert("plan_install_path", Value::Str(plan.as_ref().map(|p| p.install_path.clone()).unwrap_or_default()));
         out.insert("plan_download_bytes", Value::Int(plan.as_ref().and_then(|p| p.estimated_download_bytes).unwrap_or(-1)));
         out.insert("plan_size_label", Value::Str(plan.as_ref().map(|p| p.download_size_label.clone()).unwrap_or_default()));
@@ -2172,6 +2561,7 @@ mod tests {
             source: "fixture".into(),
             scope: "user".into(),
             version: "1.0.0".into(),
+            previous_version: String::new(),
             ownership: "managed".into(),
             install_path: "/tmp/apps/demo-a".into(),
         }];
@@ -2772,5 +3162,85 @@ mod tests {
         assert_eq!(fallback.title_zh, "");
         assert_eq!(fallback.icon, "package");
         assert_eq!(fallback.category, "");
+    }
+
+    #[test]
+    fn update_detection_quick_update_and_rollback_work() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let responses = [
+                // reload_all: health, catalog, inventory, tasks
+                r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[{"id":"auto-scape","title":"AutoScape","summary":"Browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"1.1.0"},"installed":{"version":"1.0.0","ownership":"managed"},"actions":["update"],"availability":"supported"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"1.0.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                // quick_update: plan(update), submit, refresh inv, refresh tasks, query catalog, refresh inv, refresh tasks
+                format!(
+                    r#"{{"plan_id":"p-upd","id":"auto-scape","title":"AutoScape","op":"update","target":{{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"}},"catalog_revision":"r1","current_version":"1.0.0","target_version":"1.1.0","requires_elevation":false,"expires_at_ms":{}}}"#,
+                    now_ms() + 60_000
+                ),
+                r#"{"schema_version":1,"interface":"auto.install/1","task_id":"task-u1","status":"created","state":"queued"}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-2","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"1.1.0","previous_version":"1.0.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","tasks":[{"task_id":"task-u1","plan_id":"p-upd","id":"auto-scape","op":"update","state":"succeeded","target":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"},"after":{"version":"1.1.0","install_path":"/tmp/auto-scape"},"failure":null,"recovered":false}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[{"id":"auto-scape","title":"AutoScape","summary":"Browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"1.1.0"},"installed":{"version":"1.1.0","previous_version":"1.0.0","ownership":"managed"},"actions":[],"availability":"supported"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-2","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"1.1.0","previous_version":"1.0.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","tasks":[{"task_id":"task-u1","plan_id":"p-upd","id":"auto-scape","op":"update","state":"succeeded","target":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"},"after":{"version":"1.1.0","install_path":"/tmp/auto-scape"},"failure":null,"recovered":false}]}"#.to_string(),
+                // rollback_app: POST /api/rollback, catalog, inv, tasks
+                r#"{"schema_version":1,"interface":"auto.install/1","id":"auto-scape","package_id":"auto-scape","provider":"auto-pacs","from_version":"1.1.0","to_version":"1.0.0","install_path":"/tmp/auto-scape","entrypoint":"auto-scape"}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[{"id":"auto-scape","title":"AutoScape","summary":"Browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"1.1.0"},"installed":{"version":"1.0.0","previous_version":"1.1.0","ownership":"managed"},"actions":["update"],"availability":"supported"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-3","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"1.0.0","previous_version":"1.1.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+            ];
+            for body in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let v0 = client.reload_all();
+        assert_eq!(v0.get_i64("updates_count"), Some(1));
+        assert_eq!(v0.get_str("filter_updates_label"), Some("可更新 (1)"));
+        assert_eq!(v0.get_str("status_message"), Some("检查完成：发现 1 个应用可更新"));
+        let entry = &v0.get_array("entries").unwrap()[0];
+        assert_eq!(entry.get_bool("can_update"), Some(true));
+        assert_eq!(entry.get_str("install_state"), Some("update_available"));
+
+        let vu = client.set_filter("updates");
+        assert_eq!(vu.get_array("visible_entries").unwrap().len(), 1);
+
+        let upd = client.quick_update("auto-scape");
+        assert_eq!(upd.get_bool("ok"), Some(true));
+        let v1 = client.view();
+        assert_eq!(v1.get_i64("updates_count"), Some(0));
+        assert_eq!(
+            v1.get_str("status_message"),
+            Some("已更新 AutoScape 至 v1.1.0 · 重启打开新版")
+        );
+        let entry1 = &v1.get_array("entries").unwrap()[0];
+        assert_eq!(entry1.get_str("install_state"), Some("installed"));
+        assert_eq!(entry1.get_str("previous_version"), Some("1.0.0"));
+
+        let rb = client.rollback_app("auto-scape");
+        assert_eq!(rb.get_bool("ok"), Some(true));
+        assert_eq!(rb.get_str("to_version"), Some("1.0.0"));
+        let v2 = client.view();
+        assert_eq!(v2.get_i64("updates_count"), Some(1));
+        assert_eq!(
+            v2.get_str("status_message"),
+            Some("已回滚 auto-scape 至 v1.0.0 · 重启打开该版本")
+        );
+        handle.join().unwrap();
     }
 }

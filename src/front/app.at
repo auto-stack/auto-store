@@ -8,7 +8,7 @@
 // - No unimplemented open/update/uninstall/cancel/percentage controls
 // - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
 
-use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, store_launch, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_quick_update, store_update_all, store_rollback, store_submit, store_retry, store_launch, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
 style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center justify-between gap-2 bg-primary/10 text-primary text-sm font-medium"
@@ -82,6 +82,9 @@ widget App {
         SelectNext,
         SelectItem(str),
         QuickInstall(str),
+        QuickUpdate(str),
+        UpdateAll,
+        RollbackApp(str),
         OpenDetail,
         BackToDiscover,
         ToggleTechDetails,
@@ -117,10 +120,13 @@ widget App {
         var tasks_count int = 0
         var active_tasks_count int = 0
         var installed_count int = 0
+        var updates_count int = 0
         var tasks_count_label str = ""
         var installed_count_label str = ""
+        var updates_count_label str = ""
         var active_task_summary str = ""
         var filter_all_label str = "全部 (0)"
+        var filter_updates_label str = "可更新 (0)"
         var filter_installable_label str = "官方可装 (0)"
         var filter_installed_label str = "已安装 (0)"
         var filter_other_label str = "其他来源 (0)"
@@ -134,6 +140,9 @@ widget App {
         var featured_version str = ""
         var featured_provider str = ""
         var featured_can_install bool = false
+        var featured_can_update bool = false
+        var featured_installed_version str = ""
+        var featured_previous_version str = ""
         var featured_install_state str = ""
         var featured_active_task_id str = ""
         var inventory_error str = ""
@@ -151,17 +160,22 @@ widget App {
         var selected_scope str = ""
         var selected_version str = ""
         var selected_can_install bool = false
+        var selected_can_update bool = false
+        var selected_installed_version str = ""
+        var selected_previous_version str = ""
         var selected_action_note str = ""
         var selected_install_state str = ""
         var selected_active_task_id str = ""
         var has_plan bool = false
         var plan_id str = ""
+        var plan_op str = ""
         var plan_target_id str = ""
         var plan_title str = ""
         var plan_provider str = ""
         var plan_source str = ""
         var plan_catalog_revision str = ""
         var plan_version str = ""
+        var plan_current_version str = ""
         var plan_install_path str = ""
         var plan_size_label str = ""
         var plan_requires_elevation bool = false
@@ -190,10 +204,13 @@ widget App {
                     .tasks_count = v.tasks_count
                     .active_tasks_count = v.active_tasks_count
                     .installed_count = v.installed_count
+                    .updates_count = v.updates_count
                     .tasks_count_label = v.tasks_count_label
                     .installed_count_label = v.installed_count_label
+                    .updates_count_label = v.updates_count_label
                     .active_task_summary = v.active_task_summary
                     .filter_all_label = v.filter_all_label
+                    .filter_updates_label = v.filter_updates_label
                     .filter_installable_label = v.filter_installable_label
                     .filter_installed_label = v.filter_installed_label
                     .filter_other_label = v.filter_other_label
@@ -207,8 +224,14 @@ widget App {
                     .featured_version = v.featured_version
                     .featured_provider = v.featured_provider
                     .featured_can_install = v.featured_can_install
+                    .featured_can_update = v.featured_can_update
+                    .featured_installed_version = v.featured_installed_version
+                    .featured_previous_version = v.featured_previous_version
                     .featured_install_state = v.featured_install_state
                     .featured_active_task_id = v.featured_active_task_id
+                    .selected_can_update = v.selected_can_update
+                    .selected_installed_version = v.selected_installed_version
+                    .selected_previous_version = v.selected_previous_version
                     .selected_install_state = v.selected_install_state
                     .selected_active_task_id = v.selected_active_task_id
                     .inventory_error = v.inventory_error
@@ -249,10 +272,13 @@ widget App {
             .tasks_count = v.tasks_count
             .active_tasks_count = v.active_tasks_count
             .installed_count = v.installed_count
+            .updates_count = v.updates_count
             .tasks_count_label = v.tasks_count_label
             .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
             .active_task_summary = v.active_task_summary
             .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
             .filter_installable_label = v.filter_installable_label
             .filter_installed_label = v.filter_installed_label
             .filter_other_label = v.filter_other_label
@@ -266,6 +292,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
@@ -291,10 +320,13 @@ widget App {
             .tasks_count = v.tasks_count
             .active_tasks_count = v.active_tasks_count
             .installed_count = v.installed_count
+            .updates_count = v.updates_count
             .tasks_count_label = v.tasks_count_label
             .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
             .active_task_summary = v.active_task_summary
             .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
             .filter_installable_label = v.filter_installable_label
             .filter_installed_label = v.filter_installed_label
             .filter_other_label = v.filter_other_label
@@ -321,10 +353,13 @@ widget App {
             .tasks_count = v.tasks_count
             .active_tasks_count = v.active_tasks_count
             .installed_count = v.installed_count
+            .updates_count = v.updates_count
             .tasks_count_label = v.tasks_count_label
             .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
             .active_task_summary = v.active_task_summary
             .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
             .filter_installable_label = v.filter_installable_label
             .filter_installed_label = v.filter_installed_label
             .filter_other_label = v.filter_other_label
@@ -338,6 +373,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
@@ -354,17 +392,22 @@ widget App {
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
             .selected_install_state = v.selected_install_state
             .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
+            .plan_op = v.plan_op
             .plan_target_id = v.plan_target_id
             .plan_title = v.plan_title
             .plan_provider = v.plan_provider
             .plan_source = v.plan_source
             .plan_catalog_revision = v.plan_catalog_revision
             .plan_version = v.plan_version
+            .plan_current_version = v.plan_current_version
             .plan_install_path = v.plan_install_path
             .plan_size_label = v.plan_size_label
             .plan_requires_elevation = v.plan_requires_elevation
@@ -401,6 +444,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .selected_id = v.selected_id
@@ -431,6 +477,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .status_message = v.status_message
@@ -469,6 +518,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .status_message = v.status_message
@@ -500,6 +552,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .selected_id = v.selected_id
@@ -536,6 +591,9 @@ widget App {
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
             .selected_install_state = v.selected_install_state
             .selected_active_task_id = v.selected_active_task_id
@@ -575,6 +633,9 @@ widget App {
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
             .selected_install_state = v.selected_install_state
             .selected_active_task_id = v.selected_active_task_id
@@ -597,6 +658,9 @@ widget App {
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
             .selected_install_state = v.selected_install_state
             .selected_active_task_id = v.selected_active_task_id
@@ -614,10 +678,13 @@ widget App {
             .tasks_count = v.tasks_count
             .active_tasks_count = v.active_tasks_count
             .installed_count = v.installed_count
+            .updates_count = v.updates_count
             .tasks_count_label = v.tasks_count_label
             .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
             .active_task_summary = v.active_task_summary
             .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
             .filter_installable_label = v.filter_installable_label
             .filter_installed_label = v.filter_installed_label
             .filter_other_label = v.filter_other_label
@@ -631,6 +698,9 @@ widget App {
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
             .featured_install_state = v.featured_install_state
             .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
@@ -647,17 +717,22 @@ widget App {
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
             .selected_install_state = v.selected_install_state
             .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
+            .plan_op = v.plan_op
             .plan_target_id = v.plan_target_id
             .plan_title = v.plan_title
             .plan_provider = v.plan_provider
             .plan_source = v.plan_source
             .plan_catalog_revision = v.plan_catalog_revision
             .plan_version = v.plan_version
+            .plan_current_version = v.plan_current_version
             .plan_install_path = v.plan_install_path
             .plan_size_label = v.plan_size_label
             .plan_requires_elevation = v.plan_requires_elevation
@@ -666,6 +741,163 @@ widget App {
             .last_task_id = v.last_task_id
             .status_message = v.status_message
             .detail_open = v.has_plan
+        }
+        .QuickUpdate(id) -> {
+            let v = store_quick_update(id).wait
+            .host_platform = v.host_platform
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .updates_count = v.updates_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
+            .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
+            .inventory_error = v.inventory_error
+            .tasks_error = v.tasks_error
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
+            .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
+            .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_op = v.plan_op
+            .plan_target_id = v.plan_target_id
+            .plan_title = v.plan_title
+            .plan_provider = v.plan_provider
+            .plan_source = v.plan_source
+            .plan_catalog_revision = v.plan_catalog_revision
+            .plan_version = v.plan_version
+            .plan_current_version = v.plan_current_version
+            .plan_install_path = v.plan_install_path
+            .plan_size_label = v.plan_size_label
+            .plan_requires_elevation = v.plan_requires_elevation
+            .plan_expired = v.plan_expired
+            .plan_can_confirm = v.plan_can_confirm
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+            .detail_open = v.has_plan
+        }
+        .UpdateAll -> {
+            let v = store_update_all().wait
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .updates_count = v.updates_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
+            .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+        }
+        .RollbackApp(id) -> {
+            let v = store_rollback(id).wait
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .updates_count = v.updates_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .updates_count_label = v.updates_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_updates_label = v.filter_updates_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
+            .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_can_update = v.featured_can_update
+            .featured_installed_version = v.featured_installed_version
+            .featured_previous_version = v.featured_previous_version
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
+            .selected_can_update = v.selected_can_update
+            .selected_installed_version = v.selected_installed_version
+            .selected_previous_version = v.selected_previous_version
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
+            .status_message = v.status_message
         }
         .OpenDetail -> {
             var target_id str = .selected_id
@@ -776,12 +1008,14 @@ widget App {
             .selected_id = v.selected_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
+            .plan_op = v.plan_op
             .plan_target_id = v.plan_target_id
             .plan_title = v.plan_title
             .plan_provider = v.plan_provider
             .plan_source = v.plan_source
             .plan_catalog_revision = v.plan_catalog_revision
             .plan_version = v.plan_version
+            .plan_current_version = v.plan_current_version
             .plan_install_path = v.plan_install_path
             .plan_size_label = v.plan_size_label
             .plan_requires_elevation = v.plan_requires_elevation
@@ -904,6 +1138,21 @@ widget App {
                 // Bottom pinned activity strip + service status card
                 col {
                     style: "gap-2"
+                    if .updates_count > 0 && .updates_count_label != "" {
+                        row {
+                            style: activity_strip
+                            row {
+                                style: "items-center gap-1.5 flex-1"
+                                icon (name: "arrow-up-circle", size: 13, style: "text-warning shrink-0")
+                                text .updates_count_label + " 个应用可更新" { style: "text-xs text-foreground truncate" }
+                            }
+                            button "查看" {
+                                onclick: .SetFilter("updates")
+                                style: link_btn
+                            }
+                        }
+                    }
+
                     if .active_tasks_count > 0 && .active_task_summary != "" {
                         row {
                             style: activity_strip
@@ -940,7 +1189,7 @@ widget App {
                                 onclick: .ReloadAll
                                 style: compact_btn
                                 icon (name: "refresh-cw", size: 12)
-                                text "刷新" { style: "text-xs" }
+                                text "检查更新" { style: "text-xs" }
                             }
                             if .dark_mode {
                                 button {
@@ -1007,8 +1256,12 @@ widget App {
                                         }
                                         col {
                                             style: "gap-0.5 flex-1"
-                                            text "确认安装计划" { style: page_title }
-                                            text "请核对以下由 AutoMan 服务生成的受签名安装计划，确认后将以幂等键提交" { style: caption_text }
+                                            if .plan_op == "update" {
+                                                text "确认更新计划" { style: page_title }
+                                            } else {
+                                                text "确认安装计划" { style: page_title }
+                                            }
+                                            text "请核对以下由 AutoMan 服务生成的受签名计划，确认后将以幂等键提交" { style: caption_text }
                                         }
                                     }
 
@@ -1022,7 +1275,11 @@ widget App {
                                         row {
                                             style: spec_row
                                             text "目标版本" { style: caption_text }
-                                            text .plan_version { style: value_text }
+                                            if .plan_op == "update" && .plan_current_version != "" {
+                                                text "v" + .plan_current_version + " → v" + .plan_version { style: value_text }
+                                            } else {
+                                                text .plan_version { style: value_text }
+                                            }
                                         }
                                         row {
                                             style: spec_row
@@ -1089,7 +1346,11 @@ widget App {
                                                 onclick: .ConfirmInstall
                                                 style: primary_btn
                                                 icon (name: "check", size: 14)
-                                                text "确认安装" { style: "text-sm font-medium" }
+                                                if .plan_op == "update" {
+                                                    text "确认更新" { style: "text-sm font-medium" }
+                                                } else {
+                                                    text "确认安装" { style: "text-sm font-medium" }
+                                                }
                                             }
                                         }
                                         button {
@@ -1188,7 +1449,29 @@ widget App {
                                         }
                                         row {
                                             style: "items-center gap-2 shrink-0"
-                                            if .selected_install_state == "installed" {
+                                            if .selected_install_state == "update_available" {
+                                                text "v" + .selected_installed_version + " → v" + .selected_version { style: pill_warn }
+                                                button {
+                                                    onclick: .QuickUpdate(.selected_id)
+                                                    style: primary_btn
+                                                    icon (name: "arrow-up-circle", size: 14)
+                                                    text "更新" { style: "text-sm font-medium" }
+                                                }
+                                                if .selected_provider == "auto-pacs" {
+                                                    button {
+                                                        onclick: .LaunchApp(.selected_package_id)
+                                                        style: secondary_btn
+                                                        icon (name: "external-link", size: 14)
+                                                        text "打开" { style: "text-sm" }
+                                                    }
+                                                }
+                                            } else if .selected_install_state == "updating" {
+                                                text "更新中…" { style: pill_primary }
+                                                button "查看任务" {
+                                                    onclick: .TabTasks
+                                                    style: secondary_btn
+                                                }
+                                            } else if .selected_install_state == "installed" {
                                                 text "已安装" { style: pill_ok }
                                                 if .selected_provider == "auto-pacs" {
                                                     button {
@@ -1196,6 +1479,14 @@ widget App {
                                                         style: primary_btn
                                                         icon (name: "external-link", size: 14)
                                                         text "打开" { style: "text-sm font-medium" }
+                                                    }
+                                                    if .selected_previous_version != "" {
+                                                        button {
+                                                            onclick: .RollbackApp(.selected_package_id)
+                                                            style: secondary_btn
+                                                            icon (name: "rotate-ccw", size: 13)
+                                                            text "回滚 v" + .selected_previous_version { style: "text-xs" }
+                                                        }
                                                     }
                                                 }
                                             } else if .selected_install_state == "installing" {
@@ -1392,6 +1683,17 @@ widget App {
                                             style: filter_pill_idle
                                         }
                                     }
+                                    if .active_filter == "updates" {
+                                        button .filter_updates_label {
+                                            onclick: .SetFilter("updates")
+                                            style: filter_pill_active
+                                        }
+                                    } else {
+                                        button .filter_updates_label {
+                                            onclick: .SetFilter("updates")
+                                            style: filter_pill_idle
+                                        }
+                                    }
                                     if .active_filter == "installable" {
                                         button .filter_installable_label {
                                             onclick: .SetFilter("installable")
@@ -1427,6 +1729,23 @@ widget App {
                                     }
                                 }
 
+                                if .updates_count > 0 && .updates_count_label != "" {
+                                    row {
+                                        style: callout_info
+                                        row {
+                                            style: "items-center gap-2 flex-1"
+                                            icon (name: "arrow-up-circle", size: 16, style: "text-warning shrink-0")
+                                            text "发现 " + .updates_count_label + " 个应用可更新 · 更新期间不影响运行中的旧版" { style: value_text }
+                                        }
+                                        button {
+                                            onclick: .UpdateAll
+                                            style: primary_btn
+                                            icon (name: "download", size: 14)
+                                            text "全部更新" { style: "text-sm font-medium" }
+                                        }
+                                    }
+                                }
+
                                 // Featured Hero Spotlight Banner (shown on unfiltered home)
                                 if .has_featured && .query == "" && .active_filter == "all" {
                                     row {
@@ -1446,7 +1765,29 @@ widget App {
                                             text .featured_summary { style: caption_text }
                                             row {
                                                 style: "items-center gap-2 pt-1"
-                                                if .featured_install_state == "installed" {
+                                                if .featured_install_state == "update_available" {
+                                                    text "v" + .featured_installed_version + " → v" + .featured_version { style: pill_warn }
+                                                    button {
+                                                        onclick: .QuickUpdate(.featured_id)
+                                                        style: primary_btn
+                                                        icon (name: "arrow-up-circle", size: 14)
+                                                        text "更新" { style: "text-sm font-medium" }
+                                                    }
+                                                    if .featured_provider == "auto-pacs" {
+                                                        button {
+                                                            onclick: .LaunchApp(.featured_id)
+                                                            style: secondary_btn
+                                                            icon (name: "external-link", size: 14)
+                                                            text "打开" { style: "text-sm" }
+                                                        }
+                                                    }
+                                                } else if .featured_install_state == "updating" {
+                                                    text "更新中…" { style: pill_primary }
+                                                    button "查看任务" {
+                                                        onclick: .TabTasks
+                                                        style: secondary_btn
+                                                    }
+                                                } else if .featured_install_state == "installed" {
                                                     text "已安装" { style: pill_ok }
                                                     if .featured_provider == "auto-pacs" {
                                                         button {
@@ -1578,7 +1919,21 @@ widget App {
                                                 }
                                                 row {
                                                     style: "items-center gap-2 shrink-0"
-                                                    if e.install_state == "installed" {
+                                                    if e.install_state == "update_available" {
+                                                        text "可更新" { style: pill_warn }
+                                                        button {
+                                                            onclick: .QuickUpdate(e.id)
+                                                            style: primary_btn
+                                                            icon (name: "arrow-up-circle", size: 13)
+                                                            text "更新" { style: "text-sm font-medium" }
+                                                        }
+                                                    } else if e.install_state == "updating" {
+                                                        text "更新中…" { style: pill_primary }
+                                                        button "查看任务" {
+                                                            onclick: .TabTasks
+                                                            style: secondary_btn
+                                                        }
+                                                    } else if e.install_state == "installed" {
                                                         text "已安装" { style: pill_ok }
                                                         if e.provider == "auto-pacs" {
                                                             button {
@@ -1744,6 +2099,14 @@ widget App {
                             text "已安装应用" { style: page_title }
                             text "以 AutoMan 服务盘点回读为准（首期仅展示受管清单）" { style: caption_text }
                         }
+                        if .updates_count > 0 {
+                            button {
+                                onclick: .UpdateAll
+                                style: primary_btn
+                                icon (name: "arrow-up-circle", size: 14)
+                                text "全部更新" { style: "text-sm font-medium" }
+                            }
+                        }
                         button {
                             onclick: .ReloadAll
                             style: secondary_btn
@@ -1784,6 +2147,15 @@ widget App {
                                             style: "items-center gap-2 shrink-0"
                                             text "v" + inv.version + " · 已核实" { style: pill_ok }
                                             if inv.provider == "auto-pacs" && inv.ownership == "managed" {
+                                                if inv.previous_version != "" {
+                                                    text "新版已就绪 · 重启打开" { style: pill_muted }
+                                                    button {
+                                                        onclick: .RollbackApp(inv.package_id)
+                                                        style: secondary_btn
+                                                        icon (name: "rotate-ccw", size: 13)
+                                                        text "回滚 v" + inv.previous_version { style: "text-xs" }
+                                                    }
+                                                }
                                                 button {
                                                     onclick: .LaunchApp(inv.package_id)
                                                     style: primary_btn

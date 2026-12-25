@@ -164,11 +164,42 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
         ("POST", "/api/store/cancel-plan") => (200, client.cancel_plan()),
         ("POST", "/api/store/plan") => {
             let id = parsed_body.get_str("id").unwrap_or("");
-            let res = client.request_plan(id);
+            let op = parsed_body.get_str("op").unwrap_or("install");
+            let res = client.request_plan_for_op(id, op);
             let mut view = client.view();
             view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
             view.insert("code", Value::Str(res.get_str("code").unwrap_or("").into()));
             view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
+            (200, view)
+        }
+        ("POST", "/api/store/quick-update") => {
+            let id = parsed_body.get_str("id").unwrap_or("");
+            let res = client.quick_update(id);
+            let mut view = client.view();
+            view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
+            view.insert("code", Value::Str(res.get_str("code").unwrap_or("").into()));
+            view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
+            view.insert("task_id", Value::Str(res.get_str("task_id").unwrap_or("").into()));
+            view.insert("receipt_status", Value::Str(res.get_str("status").unwrap_or("").into()));
+            (200, view)
+        }
+        ("POST", "/api/store/update-all") => {
+            let res = client.update_all();
+            let mut view = client.view();
+            view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
+            view.insert("updated", Value::Int(res.get_i64("updated").unwrap_or(0)));
+            view.insert("failed", Value::Int(res.get_i64("failed").unwrap_or(0)));
+            (200, view)
+        }
+        ("POST", "/api/store/rollback") => {
+            let id = parsed_body.get_str("id").unwrap_or("");
+            let res = client.rollback_app(id);
+            let mut view = client.view();
+            view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
+            view.insert("code", Value::Str(res.get_str("code").unwrap_or("").into()));
+            view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
+            view.insert("from_version", Value::Str(res.get_str("from_version").unwrap_or("").into()));
+            view.insert("to_version", Value::Str(res.get_str("to_version").unwrap_or("").into()));
             (200, view)
         }
         ("POST", "/api/store/quick-install") => {

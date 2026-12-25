@@ -326,10 +326,21 @@ _FIXTURE_SEED = bytes([91] * 32)
 _FIXTURE_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
-def build_signed_zip(archives: Path, artifact_id: str, version: str, *, bad_manifest: bool = False) -> dict:
+def build_signed_zip(
+    archives: Path,
+    artifact_id: str,
+    version: str,
+    *,
+    bad_manifest: bool = False,
+    output_text: str = "store-001-ok",
+) -> dict:
     target_os, target_arch = host_os_arch()
     entry_name = f"{artifact_id}.exe" if target_os == "windows" else artifact_id
-    exe_bytes = b"MZ store-001 fixture entrypoint\n" if target_os == "windows" else b"#!/bin/sh\necho store-001-ok\n"
+    exe_bytes = (
+        f"MZ {output_text}\n".encode("utf-8")
+        if target_os == "windows"
+        else f"#!/bin/sh\necho {output_text}\n".encode("utf-8")
+    )
     exe_sha = hashlib.sha256(exe_bytes).hexdigest()
     manifest = {
         "app": artifact_id,
@@ -969,7 +980,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
         (state / "policy.json").write_text(
             json.dumps({
                 "entries": [
-                    {"cred": owner, "principal": "store-owner", "operations": ["search", "inventory", "plan", "submit", "task", "retry", "launch"]},
+                    {"cred": owner, "principal": "store-owner", "operations": ["search", "inventory", "plan", "submit", "task", "retry", "launch", "rollback"]},
                     {"cred": readonly, "principal": "store-readonly", "operations": ["search", "inventory", "task"]},
                 ]
             }),
@@ -1134,9 +1145,63 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 stop_proc(b)
                 stop_proc(host)
 
+    def v07_update_and_rollback_integration() -> str:
+        with tempfile.TemporaryDirectory(prefix="store003-int-v07-") as tmp:
+            root = Path(tmp)
+            host, port, state, localappdata, _, _ = start_real_host(root)
+            archives = root / "archives"
+            index_path = root / "index.json"
+            b, u = start_bridge(bridge_bin, f"http://127.0.0.1:{port}", owner)
+            try:
+                # 1. Install v1.0.0
+                http_json(u, "GET", "/api/store/reload")
+                _, qi = http_json(u, "POST", "/api/store/quick-install", {"id": "store-demo-a"})
+                assert qi["ok"] is True, qi
+                ta = wait_task_done(u, qi["task_id"])
+                assert ta["state"] == "succeeded", ta
+
+                # 2. Publish signed sequence 2 with store-demo-a v1.1.0
+                v2_art = build_signed_zip(archives, "store-demo-a", "1.1.0", output_text="store-003-v1.1.0")
+                b_art = build_signed_zip(archives, "store-demo-b", "2.0.0")
+                write_signed_index(index_path, 2, [v2_art, b_art])
+
+                _, vr = http_json(u, "GET", "/api/store/reload")
+                assert vr["updates_count"] == 1, vr
+                entry_a = [e for e in vr["entries"] if e["id"] == "store-demo-a"][0]
+                assert entry_a["can_update"] is True and entry_a["install_state"] == "update_available", entry_a
+
+                # 3. One-click quick-update to v1.1.0
+                _, qu = http_json(u, "POST", "/api/store/quick-update", {"id": "store-demo-a"})
+                assert qu["ok"] is True, qu
+                tu = wait_task_done(u, qu["task_id"])
+                assert tu["state"] == "succeeded", tu
+
+                launcher_path = localappdata / "auto" / "bin" / exe_name("store-demo-a")
+                if sys.platform != "win32":
+                    cp_new = subprocess.run([str(launcher_path)], capture_output=True, text=True, timeout=5)
+                    assert cp_new.returncode == 0 and cp_new.stdout.strip() == "store-003-v1.1.0", cp_new.stdout
+
+                _, va = http_json(u, "GET", "/api/store/reload")
+                assert va["updates_count"] == 0, va
+                inv_a = [e for e in va["inventory"] if e["package_id"] == "store-demo-a"][0]
+                assert inv_a["version"] == "1.1.0" and inv_a["previous_version"] == "1.0.0", inv_a
+
+                # 4. Roll back to v1.0.0
+                _, rb = http_json(u, "POST", "/api/store/rollback", {"id": "store-demo-a"})
+                assert rb["ok"] is True and rb["from_version"] == "1.1.0" and rb["to_version"] == "1.0.0", rb
+                if sys.platform != "win32":
+                    cp_old = subprocess.run([str(launcher_path)], capture_output=True, text=True, timeout=5)
+                    assert cp_old.returncode == 0 and cp_old.stdout.strip() == "store-001-ok", cp_old.stdout
+                assert rb["updates_count"] == 1, rb
+                return "v1.0.0 -> v1.1.0 quick-update + auto-detect + rollback verified end-to-end"
+            finally:
+                stop_proc(b)
+                stop_proc(host)
+
     run_case(results, "V-01-integration", v01_integration)
     run_case(results, "V-04-integration", v04_integration)
     run_case(results, "V-05-integration", v05_integration)
+    run_case(results, "V-07-update-rollback-integration", v07_update_and_rollback_integration)
     if sys.platform != "win32":
         status = "not_run" if args.allow_linux_v06_defer else "fail"
         why = "official stable AutoPacs index currently publishes windows/x86_64 only. Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"

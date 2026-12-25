@@ -16,10 +16,12 @@ pub type CatalogEntry {
     scope str
     version str
     installed_version str
+    previous_version str
     ownership str
     actions List<str>
     reason str
     can_install bool
+    can_update bool
     action_note str
     install_state str
     active_task_id str
@@ -31,6 +33,7 @@ pub type InventoryEntry {
     source str
     scope str
     version str
+    previous_version str
     ownership str
     install_path str
 }
@@ -81,10 +84,13 @@ pub type StoreView {
     tasks_count int
     active_tasks_count int
     installed_count int
+    updates_count int
     tasks_count_label str
     installed_count_label str
+    updates_count_label str
     active_task_summary str
     filter_all_label str
+    filter_updates_label str
     filter_installable_label str
     filter_installed_label str
     filter_other_label str
@@ -98,6 +104,9 @@ pub type StoreView {
     featured_version str
     featured_provider str
     featured_can_install bool
+    featured_can_update bool
+    featured_installed_version str
+    featured_previous_version str
     featured_install_state str
     featured_active_task_id str
     has_selected bool
@@ -111,17 +120,22 @@ pub type StoreView {
     selected_scope str
     selected_version str
     selected_can_install bool
+    selected_can_update bool
+    selected_installed_version str
+    selected_previous_version str
     selected_action_note str
     selected_install_state str
     selected_active_task_id str
     has_plan bool
     plan_id str
+    plan_op str
     plan_target_id str
     plan_title str
     plan_provider str
     plan_source str
     plan_catalog_revision str
     plan_version str
+    plan_current_version str
     plan_install_path str
     plan_download_bytes int
     plan_size_label str
@@ -157,10 +171,13 @@ fn missing_view(msg str) StoreView {
         tasks_count: 0,
         active_tasks_count: 0,
         installed_count: 0,
+        updates_count: 0,
         tasks_count_label: "",
         installed_count_label: "",
+        updates_count_label: "",
         active_task_summary: "",
         filter_all_label: "全部 (0)",
+        filter_updates_label: "可更新 (0)",
         filter_installable_label: "官方可装 (0)",
         filter_installed_label: "已安装 (0)",
         filter_other_label: "其他来源 (0)",
@@ -174,6 +191,9 @@ fn missing_view(msg str) StoreView {
         featured_version: "",
         featured_provider: "",
         featured_can_install: false,
+        featured_can_update: false,
+        featured_installed_version: "",
+        featured_previous_version: "",
         featured_install_state: "",
         featured_active_task_id: "",
         has_selected: false,
@@ -187,17 +207,22 @@ fn missing_view(msg str) StoreView {
         selected_scope: "",
         selected_version: "",
         selected_can_install: false,
+        selected_can_update: false,
+        selected_installed_version: "",
+        selected_previous_version: "",
         selected_action_note: "",
         selected_install_state: "",
         selected_active_task_id: "",
         has_plan: false,
         plan_id: "",
+        plan_op: "",
         plan_target_id: "",
         plan_title: "",
         plan_provider: "",
         plan_source: "",
         plan_catalog_revision: "",
         plan_version: "",
+        plan_current_version: "",
         plan_install_path: "",
         plan_download_bytes: -1,
         plan_size_label: "",
@@ -249,6 +274,21 @@ pub fn store_plan(id str) StoreView {
 
 #[api(method = "POST", path = "/api/store/quick-install")]
 pub fn store_quick_install(id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/quick-update")]
+pub fn store_quick_update(id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/update-all")]
+pub fn store_update_all() StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/rollback")]
+pub fn store_rollback(id str) StoreView {
     return missing_view("未连接安装服务，零写入")
 }
 
