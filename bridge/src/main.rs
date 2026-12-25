@@ -203,6 +203,16 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
             view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
             (200, view)
         }
+        ("POST", "/api/store/launch") => {
+            let id = parsed_body.get_str("id").unwrap_or("");
+            let res = client.launch_app(id);
+            let mut view = client.view();
+            view.insert("ok", Value::Bool(res.get_bool("ok").unwrap_or(false)));
+            view.insert("code", Value::Str(res.get_str("code").unwrap_or("").into()));
+            view.insert("message", Value::Str(res.get_str("message").unwrap_or("").into()));
+            view.insert("pid", Value::Int(res.get_i64("pid").unwrap_or(0)));
+            (200, view)
+        }
         _ => {
             let mut o = Value::object();
             o.insert("ok", Value::Bool(false));

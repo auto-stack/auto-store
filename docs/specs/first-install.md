@@ -18,8 +18,9 @@
 1. **幂等提交与回执丢失**：确认时桥为当前 `plan_id` 生成并复用稳定幂等键 `store-confirm-<plan_id>`。双击确认或并发提交复用同一键；若传输中断（`receipt_lost`），保留当前 `active_plan` 与幂等键以便安全核对任务或重发同一确认，避免重复创建任务。`created` 与 `existing` 回执均按 `task_id` 回读。
 2. **关窗重开与盘点对账**：关闭窗口不终止 AutoMan 宿主任务。重开或刷新时同时调用 `GET /api/tasks` 与 `GET /api/inventory` 并逐项对账：仅当 `state == "succeeded"` 且盘点存在同 `provider`、`package_id`、`scope`、`version` 与（双方均有时的）`install_path` 的条目时显示“安装完成”（`verified: true`）；否则一律显示“待核实”（`verified: false`），绝不冒充成功。
 3. **失败、中断与重试**：`failed` 与 `interrupted` 保留 `failure.code` 与 `failure.message`。仅对 `retryable == true` 的任务展示“重新预览重试”；该操作仅调用 `POST /api/retry` 返回新 `Plan` 并打开确认页，绝不自动提交，须用户再次确认后才会发起新安装。
-4. **首期非目标**：界面不暴露未接通的“打开”“更新”“卸载”“取消”或虚假下载百分比。
+4. **首期非目标**：界面不暴露未接通的“更新”“卸载”“取消”或虚假下载百分比。
 5. **商店式一键安装与平台自动匹配**：桥向 `StoreView` 返回当前宿主 `host_platform`（`windows/x86_64`、`linux/aarch64` 等），并基于 `inventory` 与最新任务为每张发现页卡片计算 `install_state`（`installed` / `installing` / `verifying` / `failed` / `available` / `unavailable`）及 `active_task_id`。发现页 `POST /api/store/quick-install` 自动调用 `POST /api/plan` 由 AutoMan 选择匹配当前系统的安装包，仅在全部安全门禁（目标白名单、无提权、未过期、非只读、未安装）通过时以幂等键自动提交；任一门禁未通过时保持零 `/api/submit` 调用并保留 `active_plan` 交用户核对。原“详情 → 预览安装 → 确认安装”手动流程保持不变。
+6. **受管应用启动**：对于盘点中 `provider == "auto-pacs"` 且 `ownership == "managed"` 的已安装条目，界面展示「打开」按钮，经 `POST /api/store/launch` 调用宿主 `POST /api/launch`（校验 `launch` 策略权限与安装回执 `.auto-install.json` 入口路径防逃逸）启动已安装程序。
 
 ## 3. 验证入口与平台边界
 
@@ -27,4 +28,4 @@
 - 桥单元测试：`cargo test --offline --manifest-path bridge/Cargo.toml`
 - 夹具验证：`python3 tests/first_install.py --mode fixture`（Windows：`pwsh -NoProfile -File tests/first-install.ps1 -Mode Fixture`）
 - 联调验证：`python3 tests/first_install.py --mode integration`（Windows：`pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration`）
-- 平台边界：Linux aarch64 上 `auto-man` 当前仅在 Windows 注册 `PacsProvider`（`provider/mod.rs:125-132`），且正式 AutoPacs 索引当前仅发布 `windows/x86_64`。因此真实 `auto-pacs` 安装、损坏包隔离与正式目录只读对账（V-04/V-05/V-06）在 Linux 上显式报 `NOT_RUN`，待 Windows x64 验收主机补齐。
+- 平台边界：Linux `x86_64`/`aarch64` 现已在 `auto-man` 注册 `PacsProvider` 并支持受管安装与启动；正式 `https://pacs.auto-lang.cn/v1/stable/index.json` 当前仅发布 `windows/x86_64` 制品，因此在线目录可在 Linux 只读展示并提示“仅其他平台”，实际 `auto-pacs` 在线下载安装待对应平台制品发布或在 Windows x64 上执行。

@@ -246,3 +246,8 @@ pub fn store_submit(plan_id str) StoreView {
 pub fn store_retry(task_id str) StoreView {
     return missing_view("未连接安装服务，零写入")
 }
+
+#[api(method = "POST", path = "/api/store/launch")]
+pub fn store_launch(id str) StoreView {
+    return missing_view("未连接安装服务，无法打开应用")
+}

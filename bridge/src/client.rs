@@ -499,6 +499,9 @@ fn describe_entry_action(
         return (false, "外部管理应用（只读）".into());
     }
     if availability == "unsupported" {
+        if reason == "platform_unsupported" {
+            return (false, "当前系统暂不支持（仅发布其他平台包）".into());
+        }
         return (false, format!("当前平台不支持{}", reason_suffix(reason)));
     }
     if availability == "unavailable" {
@@ -1671,6 +1674,78 @@ impl StoreClient {
         sub_res
     }
 
+    /// Launch an installed managed AutoPacs application through `POST /api/launch`.
+    pub fn launch_app(&self, id: &str) -> Value {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return err_response(400, "invalid_argument", "应用 ID 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        {
+            let mut st = self.inner.lock().unwrap();
+            let installed = st.inventory.iter().any(|inv| {
+                inv.provider == "auto-pacs"
+                    && inv.ownership == "managed"
+                    && inv.package_id == trimmed
+            });
+            if !installed {
+                let msg = format!("应用 {trimmed} 尚未作为受管 AutoPacs 应用安装，无法打开");
+                st.status_message = msg.clone();
+                return err_response(404, "not_installed", &msg);
+            }
+        }
+        let mut body = Value::object();
+        body.insert("interface_version", Value::Str(INTERFACE.into()));
+        body.insert("cred", Value::Str(cred.clone()));
+        body.insert("id", Value::Str(trimmed.to_string()));
+        let resp = match send_http(
+            port,
+            "POST",
+            "/api/launch",
+            None,
+            Some(&body.to_json()),
+            self.config.timeout,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("打开失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.status_message = msg.clone();
+                return err_response(0, "launch_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = format!("打开失败：{msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let pid = parsed.get_i64("pid").unwrap_or(0);
+        let entrypoint = parsed.get_str("entrypoint").unwrap_or("").to_string();
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = if pid > 0 {
+                format!("已打开 {trimmed}（PID {pid}）")
+            } else {
+                format!("已打开 {trimmed}")
+            };
+        }
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("id", Value::Str(trimmed.to_string()));
+        out.insert("pid", Value::Int(pid));
+        out.insert("entrypoint", Value::Str(entrypoint));
+        out
+    }
+
     pub fn set_filter(&self, filter: &str) -> Value {
         let normalized = match filter.trim() {
             "installable" | "installed" | "other" => filter.trim().to_string(),
@@ -2550,6 +2625,81 @@ mod tests {
         assert_eq!(v.get_str("selected_summary"), Some("Fast Auto browser"));
         assert_eq!(v.get_str("selected_install_state"), Some("installed"));
         assert_eq!(v.get_str("selected_active_task_id"), Some(""));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn launch_app_succeeds_for_managed_pacs_entry() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[]}"#.to_string(),
+                    2 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[{"provider":"auto-pacs","package_id":"linux-demo","source":"stable","scope":"user","version":"0.1.0","ownership":"managed","install_path":"/tmp/linux-demo"}]}"#.to_string(),
+                    3 => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","id":"linux-demo","package_id":"linux-demo","provider":"auto-pacs","version":"0.1.0","install_path":"/tmp/linux-demo","entrypoint":"linux-demo","pid":4242}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let _ = client.reload_all();
+        let res = client.launch_app("linux-demo");
+        assert_eq!(res.get_bool("ok"), Some(true));
+        assert_eq!(res.get_i64("pid"), Some(4242));
+        assert_eq!(
+            client.view().get_str("status_message"),
+            Some("已打开 linux-demo（PID 4242）")
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn launch_app_blocks_uninstalled_with_zero_upstream_calls() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[]}"#.to_string(),
+                    2 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let _ = client.reload_all();
+        let res = client.launch_app("missing-app");
+        assert_eq!(res.get_bool("ok"), Some(false));
+        assert_eq!(res.get_str("code"), Some("not_installed"));
         handle.join().unwrap();
     }
 }

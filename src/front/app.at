@@ -8,7 +8,7 @@
 // - No unimplemented open/update/uninstall/cancel/percentage controls
 // - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
 
-use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, store_launch, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
 style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center justify-between gap-2 bg-primary/10 text-primary text-sm font-medium"
@@ -88,7 +88,8 @@ widget App {
         RequestPlan,
         ConfirmInstall,
         CancelPlan,
-        RetryTask(str)
+        RetryTask(str),
+        LaunchApp(str)
     }
 
     model {
@@ -740,6 +741,10 @@ widget App {
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
         }
+        .LaunchApp(id) -> {
+            let v = store_launch(id).wait
+            .status_message = v.status_message
+        }
     }
 
     view {
@@ -1117,6 +1122,14 @@ widget App {
                                             style: "items-center gap-2 shrink-0"
                                             if .selected_install_state == "installed" {
                                                 text "已安装" { style: pill_ok }
+                                                if .selected_provider == "auto-pacs" {
+                                                    button {
+                                                        onclick: .LaunchApp(.selected_package_id)
+                                                        style: primary_btn
+                                                        icon (name: "external-link", size: 14)
+                                                        text "打开" { style: "text-sm font-medium" }
+                                                    }
+                                                }
                                             } else if .selected_install_state == "installing" {
                                                 text "安装中…" { style: pill_primary }
                                                 button "查看任务" {
@@ -1160,7 +1173,11 @@ widget App {
                                     col {
                                         style: metric_tile
                                         text "目录版本" { style: caption_text }
-                                        text "v" + .selected_version { style: section_title }
+                                        if .selected_version != "" {
+                                            text "v" + .selected_version { style: section_title }
+                                        } else {
+                                            text "无当前平台版本" { style: section_title }
+                                        }
                                     }
                                     col {
                                         style: metric_tile
@@ -1353,12 +1370,24 @@ widget App {
                                             } else {
                                                 text "目录精选" { style: pill_muted }
                                             }
-                                            text .featured_title + " v" + .featured_version { style: hero_title }
+                                            if .featured_version != "" {
+                                                text .featured_title + " v" + .featured_version { style: hero_title }
+                                            } else {
+                                                text .featured_title { style: hero_title }
+                                            }
                                             text .featured_summary { style: caption_text }
                                             row {
                                                 style: "items-center gap-2 pt-1"
                                                 if .featured_install_state == "installed" {
                                                     text "已安装" { style: pill_ok }
+                                                    if .featured_provider == "auto-pacs" {
+                                                        button {
+                                                            onclick: .LaunchApp(.featured_id)
+                                                            style: primary_btn
+                                                            icon (name: "external-link", size: 14)
+                                                            text "打开" { style: "text-sm font-medium" }
+                                                        }
+                                                    }
                                                 } else if .featured_install_state == "installing" {
                                                     text "安装中…" { style: pill_primary }
                                                     button "查看任务" {
@@ -1436,6 +1465,8 @@ widget App {
                                                         text e.title { style: section_title }
                                                         if e.can_install {
                                                             text "官方签名" { style: pill_ok }
+                                                        } else if e.availability == "unsupported" {
+                                                            text "仅其他平台" { style: pill_warn }
                                                         } else {
                                                             text "外部源 · 只读" { style: pill_muted }
                                                         }
@@ -1445,11 +1476,23 @@ widget App {
                                             }
                                             row {
                                                 style: "items-center justify-between gap-2 pt-1"
-                                                text "v" + e.version { style: caption_text }
+                                                if e.version != "" {
+                                                    text "v" + e.version { style: caption_text }
+                                                } else {
+                                                    text "当前平台无构建" { style: caption_text }
+                                                }
                                                 row {
                                                     style: "items-center gap-2 shrink-0"
                                                     if e.install_state == "installed" {
                                                         text "已安装" { style: pill_ok }
+                                                        if e.provider == "auto-pacs" {
+                                                            button {
+                                                                onclick: .LaunchApp(e.package_id)
+                                                                style: primary_btn
+                                                                icon (name: "external-link", size: 13)
+                                                                text "打开" { style: "text-sm font-medium" }
+                                                            }
+                                                        }
                                                     } else if e.install_state == "installing" {
                                                         text "安装中…" { style: pill_primary }
                                                         button "查看任务" {
@@ -1642,7 +1685,18 @@ widget App {
                                                 text inv.source { style: caption_text }
                                             }
                                         }
-                                        text "v" + inv.version + " · 已核实" { style: pill_ok }
+                                        row {
+                                            style: "items-center gap-2 shrink-0"
+                                            text "v" + inv.version + " · 已核实" { style: pill_ok }
+                                            if inv.provider == "auto-pacs" && inv.ownership == "managed" {
+                                                button {
+                                                    onclick: .LaunchApp(inv.package_id)
+                                                    style: primary_btn
+                                                    icon (name: "external-link", size: 13)
+                                                    text "打开" { style: "text-sm font-medium" }
+                                                }
+                                            }
+                                        }
                                     }
                                     row {
                                         style: "items-center gap-2"
