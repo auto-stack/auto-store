@@ -104,9 +104,10 @@ AutoLang / AutoUI 的 Windows 原生入口 `auto run -r av`，版本匹配的 Au
 
 - 独立只读复审子代理（`716d3c96-dc29-4e8c-bd44-0552cbcc56c3`）两轮审查：首轮 `e88e272` 返回 `needs_fix`（3 major、6 minor），修复提交 `5c7e5ac` 聚焦复审 **9/9 发现全部关闭，无剩余阻塞或 major 发现**。独立重放：`cargo test` 10/10（0.12s）、`fixture` 6/6（最大 2.230s）、`V-01-integration` 1.957s、`audit_autoui.py` 通过；`V-04`/`V-05`/`V-06-integration` 与 `pwsh` 在 Linux aarch64 为 `NOT_RUN`。详见 [docs/reviews/plan-001.md](../reviews/plan-001.md)（文档提交 `d9effa7`）。
 
-### 2026-12-25 · stage: merge · PLAN-001 r1 · outcome: landed（未归档，待 Windows x64 `W-01`～`W-03`） · next: guarded cleanup
+### 2026-12-25 · stage: merge · PLAN-001 r1 · outcome: landed & cleaned（未归档，待 Windows x64 `W-01`～`W-03`） · next: Windows x64 acceptance / `review_scope: final`
 
-- 线性快进合入 `main`：`10512af..d9effa7`（未推送远端）。依 `auto-man` PLAN-010 先例，因 Windows x64 `V-04`/`V-05`/`V-06` 与 `pwsh` 尚未在目标平台验收，计划保持 `status: executing`（`4/8`）并保留于 `docs/plans/001-store-first-install.md`。交付报告见 [docs/reports/plan-001.md](../reports/plan-001.md)。
+- 线性快进合入 `main`：`10512af..d9effa7`（report commit `6f42c6d`，未推送远端）。依 `auto-man` PLAN-010 先例，因 Windows x64 `V-04`/`V-05`/`V-06` 与 `pwsh` 尚未在目标平台验收，计划保持 `status: executing`（`4/8`）并保留于 `docs/plans/001-store-first-install.md`。交付报告见 [docs/reports/plan-001.md](../reports/plan-001.md)。
+- 清理回执：已验证 `codex/plan-001-store-first-install` 为 `main` 祖先、专树干净、零符号链接；已移除工作树 `/home/zpm/autostack/.wt/store-001/auto-store`、空组目录 `.wt/store-001`、已合入分支 `codex/plan-001-store-first-install` 及 scratch `/home/zpm/autostack/plan-artifacts/store-001`。`git worktree list` 仅剩主检出 `/home/zpm/autostack/auto-store`。
 
 ## 10. 待澄清事项 / Windows x64 交接
 
