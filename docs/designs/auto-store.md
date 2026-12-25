@@ -2,7 +2,7 @@
 
 2026-12-24 · 第 1 版 · [交付路线](../roadmaps/auto-store-roadmap.md)
 
-**已确定**　Auto Store 为独立应用和独立仓库，发行 ID 固定为 `auto-store`，通过 AutoPacs 分发，将来由 AutoMan 统一更新。初始仓库包含设计和计划。下述运行行为是目标设计，当前无已发布程序。
+**已确定**　Auto Store 为独立应用和独立仓库，发行 ID 固定为 `auto-store`，通过 AutoPacs 分发，将来由 AutoMan 统一更新。首期客户端已在本仓实现（`pac.at`、`src/back/api.at`、`src/front/app.at` 及零外部依赖回环桥 `bridge/`），通过 `AUTO_UI_BACK_TOPOLOGY=service` 连接受信任宿主并携带 `Authorization: Bearer` 请求头；当前仍无已发布程序、正式 Release 或自身更新功能。
 
 <a id="architecture"></a>
 ## 1. 产品与仓库边界

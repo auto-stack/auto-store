@@ -7,7 +7,7 @@
 <a id="phase-1"></a>
 ## 第一阶段 · 从搜索到安装回读
 
-[Store PLAN-001](../plans/001-store-first-install.md) 已立项，状态为 drafting。首期使用独立检出和已启动的受信任 AutoMan 宿主。工程和测试样本均可在本地准备，无需先有 Store 远端。
+[Store PLAN-001](../plans/001-store-first-install.md) 当前为 `executing`（2026-12-25）。首期独立窗口、零外部依赖 `auto-store-bridge` 回环桥、夹具验证及 Linux 下真实宿主 V-01 联验已通过；Windows x64 真实 AutoPacs 安装、损坏包隔离及正式目录在线对账（V-04/V-05/V-06）待 Windows x64 主机补证后完成最终复审与归档。
 
 | 顺序 | 本仓交付 | 所需输入与退出条件 |
 |---|---|---|
