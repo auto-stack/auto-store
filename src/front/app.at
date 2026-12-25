@@ -68,6 +68,7 @@ widget App {
         SelectPrev,
         SelectNext,
         SelectItem(str),
+        QuickInstall(str),
         OpenDetail,
         BackToDiscover,
         RequestPlan,
@@ -322,6 +323,43 @@ widget App {
             .has_plan = v.has_plan
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
+        }
+        .QuickInstall(id) -> {
+            let s = store_select(id).wait
+            .selected_id = s.selected_id
+            .has_selected = s.has_selected
+            .selected_title = s.selected_title
+            .selected_provider = s.selected_provider
+            .selected_package_id = s.selected_package_id
+            .selected_scope = s.selected_scope
+            .selected_version = s.selected_version
+            .selected_can_install = s.selected_can_install
+            .selected_action_note = s.selected_action_note
+            .status_message = s.status_message
+            if s.has_selected && s.selected_can_install {
+                .detail_open = true
+                let v = store_plan(id).wait
+                .has_plan = v.has_plan
+                .plan_id = v.plan_id
+                .plan_target_id = v.plan_target_id
+                .plan_title = v.plan_title
+                .plan_provider = v.plan_provider
+                .plan_source = v.plan_source
+                .plan_catalog_revision = v.plan_catalog_revision
+                .plan_version = v.plan_version
+                .plan_install_path = v.plan_install_path
+                .plan_size_label = v.plan_size_label
+                .plan_requires_elevation = v.plan_requires_elevation
+                .plan_expired = v.plan_expired
+                .plan_can_confirm = v.plan_can_confirm
+                .status_message = v.status_message
+            } else {
+                .has_plan = false
+                .plan_source = ""
+                .plan_catalog_revision = ""
+                .plan_can_confirm = false
+                .detail_open = s.has_selected
+            }
         }
         .OpenDetail -> {
             var target_id str = .selected_id
@@ -899,9 +937,20 @@ widget App {
                                                     }
                                                 }
                                             }
-                                            button "查看详情" {
-                                                onclick: .SelectItem(e.id)
-                                                style: secondary_btn
+                                            row {
+                                                style: "items-center gap-2 shrink-0"
+                                                if e.can_install {
+                                                    button {
+                                                        onclick: .QuickInstall(e.id)
+                                                        style: primary_btn
+                                                        icon (name: "download", size: 14)
+                                                        text "下载安装" { style: "text-sm font-medium" }
+                                                    }
+                                                }
+                                                button "查看详情" {
+                                                    onclick: .SelectItem(e.id)
+                                                    style: secondary_btn
+                                                }
                                             }
                                         }
                                     }
