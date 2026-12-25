@@ -1,0 +1,15 @@
+// Auto Store desktop software center (auto.install/1)
+name: "auto-store"
+version: "0.1.0"
+description: "Auto Store desktop software center consuming AutoMan auto.install/1"
+
+scene: "ui"
+title: "Auto Store"
+title_zh: "Auto Store · 软件中心"
+icon: "package"
+category: "system"
+window: "fit"
+
+dep themes {
+    path: "vendor/themes"
+}

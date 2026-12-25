@@ -1,0 +1,175 @@
+// Auto Store backend service contract (`auto-store-bridge/1` over `AUTO_UI_BACK_TOPOLOGY=service`).
+// When launched bare without `AUTO_UI_BACK_TOPOLOGY=service`, these stubs fail closed
+// with `missing_config` and never guess a default port or send credentials.
+
+pub type CatalogEntry {
+    id str
+    title str
+    summary str
+    item_kind str
+    availability str
+    provider str
+    package_id str
+    scope str
+    version str
+    installed_version str
+    ownership str
+    actions List<str>
+    reason str
+    can_install bool
+    action_note str
+}
+
+pub type InventoryEntry {
+    provider str
+    package_id str
+    source str
+    scope str
+    version str
+    ownership str
+    install_path str
+}
+
+pub type TaskEntry {
+    task_id str
+    plan_id str
+    id str
+    op str
+    state str
+    target_provider str
+    target_package_id str
+    target_scope str
+    target_source str
+    target_version str
+    install_path str
+    failure_code str
+    failure_message str
+    retryable bool
+    recovered bool
+    reconciled_label str
+    verified bool
+}
+
+pub type StoreView {
+    session_ready bool
+    session_state str
+    session_error_code str
+    session_error_message str
+    service_base str
+    query str
+    catalog_revision str
+    catalog_error str
+    selected_id str
+    last_task_id str
+    inventory_error str
+    tasks_error str
+    status_message str
+    upstream_plan_calls int
+    upstream_submit_calls int
+    upstream_retry_calls int
+    entries List<CatalogEntry>
+    inventory List<InventoryEntry>
+    tasks List<TaskEntry>
+    has_selected bool
+    selected_title str
+    selected_provider str
+    selected_package_id str
+    selected_scope str
+    selected_version str
+    selected_can_install bool
+    selected_action_note str
+    has_plan bool
+    plan_id str
+    plan_target_id str
+    plan_title str
+    plan_provider str
+    plan_version str
+    plan_install_path str
+    plan_size_label str
+    plan_requires_elevation bool
+    plan_expired bool
+    plan_can_confirm bool
+}
+
+fn missing_view(msg str) StoreView {
+    return StoreView {
+        session_ready: false,
+        session_state: "missing_config",
+        session_error_code: "missing_config",
+        session_error_message: msg,
+        service_base: "",
+        query: "",
+        catalog_revision: "",
+        catalog_error: "",
+        selected_id: "",
+        last_task_id: "",
+        inventory_error: "",
+        tasks_error: "",
+        status_message: msg,
+        upstream_plan_calls: 0,
+        upstream_submit_calls: 0,
+        upstream_retry_calls: 0,
+        entries: [],
+        inventory: [],
+        tasks: [],
+        has_selected: false,
+        selected_title: "",
+        selected_provider: "",
+        selected_package_id: "",
+        selected_scope: "",
+        selected_version: "",
+        selected_can_install: false,
+        selected_action_note: "",
+        has_plan: false,
+        plan_id: "",
+        plan_target_id: "",
+        plan_title: "",
+        plan_provider: "",
+        plan_version: "",
+        plan_install_path: "",
+        plan_size_label: "",
+        plan_requires_elevation: false,
+        plan_expired: false,
+        plan_can_confirm: false
+    }
+}
+
+#[api(method = "GET", path = "/api/store/reload")]
+pub fn store_reload() StoreView {
+    return missing_view("未通过可信启动器连接 auto-store-bridge（AUTO_UI_BACK_TOPOLOGY=service）")
+}
+
+#[api(method = "GET", path = "/api/store/view")]
+pub fn store_view() StoreView {
+    return missing_view("未通过可信启动器连接 auto-store-bridge（AUTO_UI_BACK_TOPOLOGY=service）")
+}
+
+#[api(method = "POST", path = "/api/store/search")]
+pub fn store_search(q str, rev int) StoreView {
+    return missing_view("未连接安装服务，无法检索目录")
+}
+
+#[api(method = "POST", path = "/api/store/select")]
+pub fn store_select(id str) StoreView {
+    return missing_view("未连接安装服务")
+}
+
+#[api(method = "POST", path = "/api/store/cancel-plan")]
+pub fn store_cancel_plan() StoreView {
+    return missing_view("未连接安装服务")
+}
+
+#[api(method = "POST", path = "/api/store/plan")]
+pub fn store_plan(id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/submit")]
+pub fn store_submit(plan_id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/retry")]
+pub fn store_retry(task_id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}

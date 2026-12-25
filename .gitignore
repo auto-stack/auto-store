@@ -2,6 +2,7 @@
 /dist/
 /gen/
 /target/
+/bridge/target/
 /node_modules/
 /.auto/
 /.ace/

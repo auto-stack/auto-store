@@ -1,0 +1,1761 @@
+//! Upstream `auto.install/1` HTTP/1.1 client and Auto Store state machine.
+//!
+//! Security boundaries:
+//! - Accepts only an injected loopback origin `http://127.0.0.1:<port>` (1..=65535);
+//!   never falls back to default port 17851 (which overlaps AutoCharts).
+//! - Session credential stays strictly inside this process: sent only in the
+//!   `Authorization: Bearer <cred>` header on GET requests and in the JSON body
+//!   on POST requests. Never placed in URLs, logs, or UI-facing JSON responses.
+//! - Zero writes occur when session config is missing, invalid, unreachable, or
+//!   mismatched, or when a plan is expired, invalidated, or requests elevation.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::json::Value;
+
+pub const INTERFACE: &str = "auto.install/1";
+pub const SCHEMA_VERSION: i64 = 1;
+pub const FORBIDDEN_DEFAULT_PORT: u16 = 17851;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub service_url: String,
+    pub session_cred: String,
+    pub timeout: Duration,
+}
+
+impl Config {
+    pub fn from_env() -> Self {
+        Self {
+            service_url: std::env::var("AUTO_STORE_SERVICE_URL").unwrap_or_default(),
+            session_cred: std::env::var("AUTO_STORE_SESSION_CRED").unwrap_or_default(),
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub fn validate_service_url(raw: &str) -> Result<(String, u16), String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("missing_config".into());
+    }
+    let Some(rest) = trimmed.strip_prefix("http://127.0.0.1:") else {
+        return Err("invalid_url".into());
+    };
+    if rest.is_empty() || rest.len() > 5 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("invalid_url".into());
+    }
+    let port: u16 = rest.parse().map_err(|_| "invalid_url".to_string())?;
+    if port == 0 {
+        return Err("invalid_url".into());
+    }
+    Ok((format!("http://127.0.0.1:{port}"), port))
+}
+
+pub fn percent_encode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
+pub fn percent_decode_query(raw: &str) -> Result<String, String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return Err("truncated percent escape".into());
+                }
+                let hi = hex_val(bytes[i + 1])?;
+                let lo = hex_val(bytes[i + 2])?;
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid UTF-8 in query".into())
+}
+
+fn hex_val(b: u8) -> Result<u8, String> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err("invalid percent escape".into()),
+    }
+}
+
+pub fn redact(text: &str, cred: &str) -> String {
+    if cred.is_empty() {
+        return text.to_string();
+    }
+    text.replace(cred, "<redacted>")
+}
+
+pub fn format_bytes_label(bytes: Option<i64>) -> String {
+    match bytes {
+        None => "未知".into(),
+        Some(n) if n < 0 => "未知".into(),
+        Some(n) if n < 1024 => format!("{n} B"),
+        Some(n) if n < 1024 * 1024 => format!("{:.1} KiB", n as f64 / 1024.0),
+        Some(n) if n < 1024 * 1024 * 1024 => {
+            format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
+        }
+        Some(n) => format!("{:.2} GiB", n as f64 / (1024.0 * 1024.0 * 1024.0)),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let Some(pos) = data.windows(2).position(|w| w == b"\r\n") else {
+            return Err("truncated chunk size".into());
+        };
+        let line = std::str::from_utf8(&data[..pos]).map_err(|_| "invalid chunk size utf8")?;
+        let hex_part = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex_part, 16).map_err(|_| "bad chunk size")?;
+        data = &data[pos + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        if data.len() < size + 2 {
+            return Err("truncated chunk payload".into());
+        }
+        out.extend_from_slice(&data[..size]);
+        data = &data[size + 2..];
+    }
+}
+
+pub fn send_http(
+    port: u16,
+    method: &str,
+    target: &str,
+    bearer: Option<&str>,
+    json_body: Option<&str>,
+    timeout: Duration,
+) -> Result<HttpResponse, String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, timeout)
+        .map_err(|e| format!("connect failed: {e}"))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let mut req = format!(
+        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
+    );
+    if let Some(tok) = bearer {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
+    if let Some(body) = json_body {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+        req.push_str(body);
+    } else {
+        req.push_str("\r\n");
+    }
+
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("write failed: {e}"))?;
+    let _ = stream.flush();
+
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if raw.len() + n > MAX_RESPONSE_BYTES {
+                    return Err("upstream response exceeded size limit".into());
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("read failed: {e}")),
+        }
+    }
+
+    let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err("malformed HTTP response: missing header terminator".into());
+    };
+    let head = std::str::from_utf8(&raw[..head_end]).map_err(|_| "invalid response headers")?;
+    let mut lines = head.lines();
+    let status_line = lines.next().ok_or("missing status line")?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or("invalid status code")?;
+
+    let mut is_chunked = false;
+    let mut content_length: Option<usize> = None;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
+            } else if key == "content-length" {
+                content_length = val.parse().ok();
+            }
+        }
+    }
+
+    let body_bytes = &raw[head_end + 4..];
+    let decoded = if is_chunked {
+        decode_chunked(body_bytes)?
+    } else if let Some(len) = content_length {
+        if body_bytes.len() < len {
+            return Err("truncated HTTP response body".into());
+        }
+        body_bytes[..len].to_vec()
+    } else {
+        body_bytes.to_vec()
+    };
+
+    let body = String::from_utf8(decoded).map_err(|_| "invalid UTF-8 in response body")?;
+    Ok(HttpResponse { status, body })
+}
+
+#[derive(Clone, Debug)]
+pub struct CatalogEntryView {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub item_kind: String,
+    pub availability: String,
+    pub provider: String,
+    pub package_id: String,
+    pub scope: String,
+    pub version: String,
+    pub installed_version: String,
+    pub ownership: String,
+    pub actions: Vec<String>,
+    pub reason: String,
+    pub can_install: bool,
+    pub action_note: String,
+}
+
+impl CatalogEntryView {
+    pub fn to_value(&self) -> Value {
+        let mut o = Value::object();
+        o.insert("id", Value::Str(self.id.clone()));
+        o.insert("title", Value::Str(self.title.clone()));
+        o.insert("summary", Value::Str(self.summary.clone()));
+        o.insert("item_kind", Value::Str(self.item_kind.clone()));
+        o.insert("availability", Value::Str(self.availability.clone()));
+        o.insert("provider", Value::Str(self.provider.clone()));
+        o.insert("package_id", Value::Str(self.package_id.clone()));
+        o.insert("scope", Value::Str(self.scope.clone()));
+        o.insert("version", Value::Str(self.version.clone()));
+        o.insert("installed_version", Value::Str(self.installed_version.clone()));
+        o.insert("ownership", Value::Str(self.ownership.clone()));
+        o.insert(
+            "actions",
+            Value::Array(self.actions.iter().map(|s| Value::Str(s.clone())).collect()),
+        );
+        o.insert("reason", Value::Str(self.reason.clone()));
+        o.insert("can_install", Value::Bool(self.can_install));
+        o.insert("action_note", Value::Str(self.action_note.clone()));
+        o
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct InventoryEntryView {
+    pub provider: String,
+    pub package_id: String,
+    pub source: String,
+    pub scope: String,
+    pub version: String,
+    pub ownership: String,
+    pub install_path: String,
+}
+
+impl InventoryEntryView {
+    pub fn to_value(&self) -> Value {
+        let mut o = Value::object();
+        o.insert("provider", Value::Str(self.provider.clone()));
+        o.insert("package_id", Value::Str(self.package_id.clone()));
+        o.insert("source", Value::Str(self.source.clone()));
+        o.insert("scope", Value::Str(self.scope.clone()));
+        o.insert("version", Value::Str(self.version.clone()));
+        o.insert("ownership", Value::Str(self.ownership.clone()));
+        o.insert("install_path", Value::Str(self.install_path.clone()));
+        o
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanView {
+    pub plan_id: String,
+    pub id: String,
+    pub title: String,
+    pub op: String,
+    pub provider: String,
+    pub package_id: String,
+    pub scope: String,
+    pub source: String,
+    pub target_version: String,
+    pub current_version: String,
+    pub install_path: String,
+    pub estimated_download_bytes: Option<i64>,
+    pub download_size_label: String,
+    pub requires_elevation: bool,
+    pub catalog_revision: String,
+    pub state_token: String,
+    pub expires_at_ms: i64,
+    pub expired: bool,
+    pub idempotency_key: String,
+    pub from_retry_task: String,
+}
+
+impl PlanView {
+    pub fn to_value(&self) -> Value {
+        let mut o = Value::object();
+        o.insert("plan_id", Value::Str(self.plan_id.clone()));
+        o.insert("id", Value::Str(self.id.clone()));
+        o.insert("title", Value::Str(self.title.clone()));
+        o.insert("op", Value::Str(self.op.clone()));
+        o.insert("provider", Value::Str(self.provider.clone()));
+        o.insert("package_id", Value::Str(self.package_id.clone()));
+        o.insert("scope", Value::Str(self.scope.clone()));
+        o.insert("source", Value::Str(self.source.clone()));
+        o.insert("target_version", Value::Str(self.target_version.clone()));
+        o.insert("current_version", Value::Str(self.current_version.clone()));
+        o.insert("install_path", Value::Str(self.install_path.clone()));
+        o.insert(
+            "estimated_download_bytes",
+            self.estimated_download_bytes
+                .map(Value::Int)
+                .unwrap_or(Value::Null),
+        );
+        o.insert(
+            "download_size_label",
+            Value::Str(self.download_size_label.clone()),
+        );
+        o.insert("requires_elevation", Value::Bool(self.requires_elevation));
+        o.insert("catalog_revision", Value::Str(self.catalog_revision.clone()));
+        o.insert("state_token", Value::Str(self.state_token.clone()));
+        o.insert("expires_at_ms", Value::Int(self.expires_at_ms));
+        o.insert("expired", Value::Bool(self.expired));
+        o.insert("idempotency_key", Value::Str(self.idempotency_key.clone()));
+        o.insert("from_retry_task", Value::Str(self.from_retry_task.clone()));
+        o
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskView {
+    pub task_id: String,
+    pub plan_id: String,
+    pub id: String,
+    pub op: String,
+    pub state: String,
+    pub target_provider: String,
+    pub target_package_id: String,
+    pub target_scope: String,
+    pub target_source: String,
+    pub target_version: String,
+    pub install_path: String,
+    pub failure_code: String,
+    pub failure_message: String,
+    pub retryable: bool,
+    pub recovered: bool,
+    pub reconciled_label: String,
+    pub verified: bool,
+}
+
+impl TaskView {
+    pub fn to_value(&self) -> Value {
+        let mut o = Value::object();
+        o.insert("task_id", Value::Str(self.task_id.clone()));
+        o.insert("plan_id", Value::Str(self.plan_id.clone()));
+        o.insert("id", Value::Str(self.id.clone()));
+        o.insert("op", Value::Str(self.op.clone()));
+        o.insert("state", Value::Str(self.state.clone()));
+        o.insert("target_provider", Value::Str(self.target_provider.clone()));
+        o.insert("target_package_id", Value::Str(self.target_package_id.clone()));
+        o.insert("target_scope", Value::Str(self.target_scope.clone()));
+        o.insert("target_source", Value::Str(self.target_source.clone()));
+        o.insert("target_version", Value::Str(self.target_version.clone()));
+        o.insert("install_path", Value::Str(self.install_path.clone()));
+        o.insert("failure_code", Value::Str(self.failure_code.clone()));
+        o.insert("failure_message", Value::Str(self.failure_message.clone()));
+        o.insert("retryable", Value::Bool(self.retryable));
+        o.insert("recovered", Value::Bool(self.recovered));
+        o.insert("reconciled_label", Value::Str(self.reconciled_label.clone()));
+        o.insert("verified", Value::Bool(self.verified));
+        o
+    }
+}
+
+#[derive(Default)]
+struct InnerState {
+    session_state: String,
+    session_ready: bool,
+    session_error_code: String,
+    session_error_message: String,
+    service_base: String,
+    service_port: Option<u16>,
+    query: String,
+    latest_query_rev: u64,
+    applied_query_rev: u64,
+    catalog_revision: String,
+    catalog_top_provider: String,
+    catalog_error: String,
+    entries: Vec<CatalogEntryView>,
+    selected_id: String,
+    active_plan: Option<PlanView>,
+    last_task_id: String,
+    inventory_state_token: String,
+    inventory_error: String,
+    inventory: Vec<InventoryEntryView>,
+    tasks_error: String,
+    tasks: Vec<TaskView>,
+    status_message: String,
+    upstream_plan_calls: u64,
+    upstream_submit_calls: u64,
+    upstream_retry_calls: u64,
+}
+
+#[derive(Clone)]
+pub struct StoreClient {
+    config: Config,
+    inner: Arc<Mutex<InnerState>>,
+}
+
+fn describe_entry_action(
+    provider: &str,
+    scope: &str,
+    availability: &str,
+    ownership: &str,
+    actions: &[String],
+    reason: &str,
+) -> (bool, String) {
+    let has_install = actions.iter().any(|a| a == "install");
+    if ownership == "system" {
+        return (false, "系统预装项（只读）".into());
+    }
+    if ownership == "external" {
+        return (false, "外部管理应用（只读）".into());
+    }
+    if availability == "unsupported" {
+        return (false, format!("当前平台不支持{}", reason_suffix(reason)));
+    }
+    if availability == "unavailable" {
+        return (false, format!("暂不可用{}", reason_suffix(reason)));
+    }
+    if provider != "auto-pacs" {
+        if provider.is_empty() {
+            return (false, "缺少来源信息，首期仅支持 auto-pacs 用户应用".into());
+        }
+        return (
+            false,
+            format!("来源为 {provider}（只读，首期仅写入 auto-pacs 用户应用）"),
+        );
+    }
+    if scope != "user" {
+        return (false, format!("范围为 {scope}（首期仅支持用户级安装）"));
+    }
+    if !has_install {
+        return (false, format!("无安装动作{}", reason_suffix(reason)));
+    }
+    (true, "可通过 auto-pacs 用户级安装".into())
+}
+
+fn reason_suffix(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!("：{reason}")
+    }
+}
+
+fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
+    let id = v.get_str("id").unwrap_or("").to_string();
+    let title = v.get_str("title").unwrap_or(&id).to_string();
+    let summary = v.get_str("summary").unwrap_or("").to_string();
+    let item_kind = v.get_str("item_kind").unwrap_or("").to_string();
+    let availability = v.get_str("availability").unwrap_or("").to_string();
+    let reason = v.get_str("reason").unwrap_or("").to_string();
+
+    let mapping = v.get("mapping");
+    let provider = mapping
+        .and_then(|m| m.get_str("provider"))
+        .unwrap_or("")
+        .to_string();
+    let package_id = mapping
+        .and_then(|m| m.get_str("package_id"))
+        .unwrap_or(&id)
+        .to_string();
+    let scope = mapping
+        .and_then(|m| m.get_str("scope"))
+        .unwrap_or("")
+        .to_string();
+    let version = mapping
+        .and_then(|m| m.get_str("version"))
+        .unwrap_or("")
+        .to_string();
+
+    let installed = v.get("installed").filter(|x| !x.is_null());
+    let installed_version = installed
+        .and_then(|i| i.get_str("version"))
+        .unwrap_or("")
+        .to_string();
+    let ownership = installed
+        .and_then(|i| i.get_str("ownership"))
+        .unwrap_or("")
+        .to_string();
+
+    let actions: Vec<String> = v
+        .get_array("actions")
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (can_install, action_note) =
+        describe_entry_action(&provider, &scope, &availability, &ownership, &actions, &reason);
+
+    CatalogEntryView {
+        id,
+        title,
+        summary,
+        item_kind,
+        availability,
+        provider,
+        package_id,
+        scope,
+        version,
+        installed_version,
+        ownership,
+        actions,
+        reason,
+        can_install,
+        action_note,
+    }
+}
+
+fn parse_inventory_entry(v: &Value) -> InventoryEntryView {
+    InventoryEntryView {
+        provider: v.get_str("provider").unwrap_or("").to_string(),
+        package_id: v.get_str("package_id").unwrap_or("").to_string(),
+        source: v.get_str("source").unwrap_or("").to_string(),
+        scope: v.get_str("scope").unwrap_or("").to_string(),
+        version: v.get_str("version").unwrap_or("").to_string(),
+        ownership: v.get_str("ownership").unwrap_or("").to_string(),
+        install_path: v.get_str("install_path").unwrap_or("").to_string(),
+    }
+}
+
+fn parse_plan_view(v: &Value, from_retry_task: &str, current_ms: i64) -> PlanView {
+    let plan_id = v.get_str("plan_id").unwrap_or("").to_string();
+    let target = v.get("target");
+    let provider = target
+        .and_then(|t| t.get_str("provider"))
+        .unwrap_or("")
+        .to_string();
+    let package_id = target
+        .and_then(|t| t.get_str("package_id"))
+        .unwrap_or("")
+        .to_string();
+    let scope = target
+        .and_then(|t| t.get_str("scope"))
+        .unwrap_or("")
+        .to_string();
+    let source = target
+        .and_then(|t| t.get_str("source"))
+        .unwrap_or("")
+        .to_string();
+    let estimated_download_bytes = v.get_i64("estimated_download_bytes");
+    let download_size_label = format_bytes_label(estimated_download_bytes);
+    let expires_at_ms = v.get_i64("expires_at_ms").unwrap_or(0);
+    let expired = expires_at_ms > 0 && current_ms >= expires_at_ms;
+    let idempotency_key = if plan_id.is_empty() {
+        String::new()
+    } else {
+        format!("store-confirm-{plan_id}")
+    };
+
+    PlanView {
+        plan_id,
+        id: v.get_str("id").unwrap_or("").to_string(),
+        title: v.get_str("title").unwrap_or("").to_string(),
+        op: v.get_str("op").unwrap_or("install").to_string(),
+        provider,
+        package_id,
+        scope,
+        source,
+        target_version: v.get_str("target_version").unwrap_or("").to_string(),
+        current_version: v.get_str("current_version").unwrap_or("").to_string(),
+        install_path: v.get_str("install_path").unwrap_or("").to_string(),
+        estimated_download_bytes,
+        download_size_label,
+        requires_elevation: v.get_bool("requires_elevation").unwrap_or(false),
+        catalog_revision: v.get_str("catalog_revision").unwrap_or("").to_string(),
+        state_token: v.get_str("state_token").unwrap_or("").to_string(),
+        expires_at_ms,
+        expired,
+        idempotency_key,
+        from_retry_task: from_retry_task.to_string(),
+    }
+}
+
+fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
+    let task_id = v.get_str("task_id").unwrap_or("").to_string();
+    let plan_id = v.get_str("plan_id").unwrap_or("").to_string();
+    let id = v.get_str("id").unwrap_or("").to_string();
+    let op = v.get_str("op").unwrap_or("install").to_string();
+    let state = v.get_str("state").unwrap_or("").to_string();
+    let target = v.get("target");
+    let target_provider = target
+        .and_then(|t| t.get_str("provider"))
+        .unwrap_or("")
+        .to_string();
+    let target_package_id = target
+        .and_then(|t| t.get_str("package_id"))
+        .unwrap_or(&id)
+        .to_string();
+    let target_scope = target
+        .and_then(|t| t.get_str("scope"))
+        .unwrap_or("")
+        .to_string();
+    let target_source = target
+        .and_then(|t| t.get_str("source"))
+        .unwrap_or("")
+        .to_string();
+    let after = v.get("after").filter(|x| !x.is_null());
+    let target_version = after
+        .and_then(|a| a.get_str("version"))
+        .or_else(|| v.get_str("target_version"))
+        .unwrap_or("")
+        .to_string();
+    let install_path = after
+        .and_then(|a| a.get_str("install_path"))
+        .or_else(|| v.get_str("install_path"))
+        .unwrap_or("")
+        .to_string();
+    let failure = v.get("failure").filter(|x| !x.is_null());
+    let failure_code = failure
+        .and_then(|f| f.get_str("code"))
+        .unwrap_or("")
+        .to_string();
+    let failure_message = failure
+        .and_then(|f| f.get_str("message"))
+        .unwrap_or("")
+        .to_string();
+    let retryable = failure
+        .and_then(|f| f.get_bool("retryable"))
+        .unwrap_or(false);
+    let recovered = v.get_bool("recovered").unwrap_or(false);
+
+    let (reconciled_label, verified) = reconcile_task(
+        &state,
+        &target_provider,
+        &target_package_id,
+        &target_scope,
+        &target_version,
+        &install_path,
+        inventory,
+    );
+
+    TaskView {
+        task_id,
+        plan_id,
+        id,
+        op,
+        state,
+        target_provider,
+        target_package_id,
+        target_scope,
+        target_source,
+        target_version,
+        install_path,
+        failure_code,
+        failure_message,
+        retryable,
+        recovered,
+        reconciled_label,
+        verified,
+    }
+}
+
+pub fn reconcile_task(
+    state: &str,
+    provider: &str,
+    package_id: &str,
+    scope: &str,
+    version: &str,
+    install_path: &str,
+    inventory: &[InventoryEntryView],
+) -> (String, bool) {
+    match state {
+        "succeeded" => {
+            let matched = inventory.iter().any(|item| {
+                let id_ok = item.provider == provider
+                    && item.package_id == package_id
+                    && item.scope == scope;
+                let ver_ok = version.is_empty() || item.version == version;
+                let path_ok = install_path.is_empty()
+                    || item.install_path.is_empty()
+                    || item.install_path == install_path;
+                id_ok && ver_ok && path_ok
+            });
+            if matched {
+                ("安装完成".into(), true)
+            } else {
+                ("待核实".into(), false)
+            }
+        }
+        "failed" => ("安装失败".into(), false),
+        "interrupted" => ("任务中断".into(), false),
+        "queued" => ("排队中".into(), false),
+        "preparing" => ("准备中".into(), false),
+        "running" => ("执行中".into(), false),
+        "reconciling" => ("回读核对中".into(), false),
+        other => (format!("未知状态: {other}"), false),
+    }
+}
+
+fn parse_upstream_error(body: &str, status: u16, cred: &str) -> (String, String) {
+    if let Ok(v) = crate::json::parse(body) {
+        let code = v
+            .get_str("code")
+            .or_else(|| v.get("error").and_then(|e| e.get_str("code")))
+            .unwrap_or("upstream_error")
+            .to_string();
+        let message = v
+            .get_str("message")
+            .or_else(|| v.get("error").and_then(|e| e.get_str("message")))
+            .unwrap_or("服务返回错误")
+            .to_string();
+        return (code, redact(&message, cred));
+    }
+    (
+        format!("http_{status}"),
+        redact(&format!("服务返回 HTTP {status}"), cred),
+    )
+}
+
+fn err_response(http_status: u16, code: &str, message: &str) -> Value {
+    let mut o = Value::object();
+    o.insert("ok", Value::Bool(false));
+    o.insert("http_status", Value::Int(http_status as i64));
+    o.insert("code", Value::Str(code.to_string()));
+    o.insert("message", Value::Str(message.to_string()));
+    o
+}
+
+impl StoreClient {
+    pub fn new(config: Config) -> Self {
+        let mut inner = InnerState::default();
+        inner.session_state = "unchecked".into();
+        inner.status_message = "正在核对安装服务".into();
+        Self {
+            config,
+            inner: Arc::new(Mutex::new(inner)),
+        }
+    }
+
+    pub fn check_session(&self) -> Value {
+        let cred = self.config.session_cred.clone();
+        let (base, port) = match validate_service_url(&self.config.service_url) {
+            Ok(pair) => pair,
+            Err(code) => {
+                let msg = if code == "missing_config" {
+                    "未注入可信安装服务地址（AUTO_STORE_SERVICE_URL）"
+                } else {
+                    "服务地址非法：仅接受 http://127.0.0.1:<端口>"
+                };
+                let mut st = self.inner.lock().unwrap();
+                st.session_ready = false;
+                st.session_state = code.clone();
+                st.session_error_code = code.clone();
+                st.session_error_message = msg.into();
+                st.service_base.clear();
+                st.service_port = None;
+                st.status_message = msg.into();
+                let mut out = err_response(0, &code, msg);
+                out.insert("state", Value::Str(code));
+                out.insert("base_url", Value::Str(String::new()));
+                out.insert("interface", Value::Str(String::new()));
+                out.insert("schema_version", Value::Int(0));
+                return out;
+            }
+        };
+
+        if cred.trim().is_empty() {
+            let msg = "未注入会话凭据（AUTO_STORE_SESSION_CRED）";
+            let mut st = self.inner.lock().unwrap();
+            st.session_ready = false;
+            st.session_state = "missing_cred".into();
+            st.session_error_code = "missing_cred".into();
+            st.session_error_message = msg.into();
+            st.service_base = base.clone();
+            st.service_port = Some(port);
+            st.status_message = msg.into();
+            let mut out = err_response(0, "missing_cred", msg);
+            out.insert("state", Value::Str("missing_cred".into()));
+            out.insert("base_url", Value::Str(base));
+            out.insert("interface", Value::Str(String::new()));
+            out.insert("schema_version", Value::Int(0));
+            return out;
+        }
+
+        let resp = match send_http(port, "GET", "/api/health", None, None, self.config.timeout) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("无法连接安装服务：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.session_ready = false;
+                st.session_state = "service_unreachable".into();
+                st.session_error_code = "service_unreachable".into();
+                st.session_error_message = msg.clone();
+                st.service_base = base.clone();
+                st.service_port = Some(port);
+                st.status_message = msg.clone();
+                let mut out = err_response(0, "service_unreachable", &msg);
+                out.insert("state", Value::Str("service_unreachable".into()));
+                out.insert("base_url", Value::Str(base));
+                out.insert("interface", Value::Str(String::new()));
+                out.insert("schema_version", Value::Int(0));
+                return out;
+            }
+        };
+
+        let parsed = crate::json::parse(&resp.body);
+        let (iface, schema, status_txt) = match &parsed {
+            Ok(v) => (
+                v.get_str("interface").unwrap_or("").to_string(),
+                v.get_i64("schema_version").unwrap_or(0),
+                v.get_str("status").unwrap_or("").to_string(),
+            ),
+            Err(_) => (String::new(), 0, String::new()),
+        };
+
+        if resp.status != 200 || iface != INTERFACE || schema != SCHEMA_VERSION || status_txt != "ok" {
+            let msg = format!(
+                "安装服务协议不匹配：HTTP {} interface={} schema={}",
+                resp.status, iface, schema
+            );
+            let mut st = self.inner.lock().unwrap();
+            st.session_ready = false;
+            st.session_state = "protocol_mismatch".into();
+            st.session_error_code = "protocol_mismatch".into();
+            st.session_error_message = msg.clone();
+            st.service_base = base.clone();
+            st.service_port = Some(port);
+            st.status_message = msg.clone();
+            let mut out = err_response(resp.status, "protocol_mismatch", &msg);
+            out.insert("state", Value::Str("protocol_mismatch".into()));
+            out.insert("base_url", Value::Str(base));
+            out.insert("interface", Value::Str(iface));
+            out.insert("schema_version", Value::Int(schema));
+            return out;
+        }
+
+        let mut st = self.inner.lock().unwrap();
+        st.session_ready = true;
+        st.session_state = "ready".into();
+        st.session_error_code.clear();
+        st.session_error_message.clear();
+        st.service_base = base.clone();
+        st.service_port = Some(port);
+        st.status_message = format!("已连接 {INTERFACE}（{base}）");
+
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("state", Value::Str("ready".into()));
+        out.insert("base_url", Value::Str(base));
+        out.insert("interface", Value::Str(iface));
+        out.insert("schema_version", Value::Int(schema));
+        out.insert("code", Value::Str(String::new()));
+        out.insert("message", Value::Str(String::new()));
+        out
+    }
+
+    fn require_ready_port(&self) -> Result<(u16, String), Value> {
+        let ready = {
+            let st = self.inner.lock().unwrap();
+            (st.session_ready, st.service_port, st.session_state.clone(), st.session_error_message.clone())
+        };
+        if ready.0 {
+            if let Some(port) = ready.1 {
+                return Ok((port, self.config.session_cred.clone()));
+            }
+        }
+        let session = self.check_session();
+        if session.get_bool("ok") == Some(true) {
+            let st = self.inner.lock().unwrap();
+            if let Some(port) = st.service_port {
+                return Ok((port, self.config.session_cred.clone()));
+            }
+        }
+        Err(session)
+    }
+
+    pub fn query_catalog(&self, query: &str, explicit_rev: Option<u64>) -> Value {
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => {
+                let mut st = self.inner.lock().unwrap();
+                st.catalog_error = err.get_str("message").unwrap_or("服务不可用").to_string();
+                return err;
+            }
+        };
+
+        let rev = {
+            let mut st = self.inner.lock().unwrap();
+            let next_rev = explicit_rev.unwrap_or(st.latest_query_rev + 1);
+            if next_rev > st.latest_query_rev {
+                st.latest_query_rev = next_rev;
+            }
+            st.query = query.to_string();
+            next_rev
+        };
+
+        let encoded_iface = percent_encode_query(INTERFACE);
+        let encoded_q = percent_encode_query(query);
+        let target = format!("/api/catalog?interface_version={encoded_iface}&q={encoded_q}");
+        let resp = match send_http(port, "GET", &target, Some(&cred), None, self.config.timeout) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("目录请求失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                if rev >= st.applied_query_rev {
+                    st.catalog_error = msg.clone();
+                    st.status_message = msg.clone();
+                }
+                let mut out = err_response(0, "read_failed", &msg);
+                out.insert("rev", Value::Int(rev as i64));
+                out.insert("stale", Value::Bool(rev < st.latest_query_rev));
+                return out;
+            }
+        };
+
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            let stale = rev < st.latest_query_rev;
+            if !stale {
+                st.catalog_error = format!("{code}: {msg}");
+                st.status_message = format!("目录不可用（{code}）");
+            }
+            let mut out = err_response(resp.status, &code, &msg);
+            out.insert("rev", Value::Int(rev as i64));
+            out.insert("stale", Value::Bool(stale));
+            return out;
+        }
+
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = redact(&format!("目录响应解析失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                let stale = rev < st.latest_query_rev;
+                if !stale {
+                    st.catalog_error = msg.clone();
+                }
+                let mut out = err_response(200, "invalid_schema", &msg);
+                out.insert("rev", Value::Int(rev as i64));
+                out.insert("stale", Value::Bool(stale));
+                return out;
+            }
+        };
+
+        let catalog_revision = parsed
+            .get_str("catalog_revision")
+            .unwrap_or("")
+            .to_string();
+        let top_provider = parsed.get_str("provider").unwrap_or("").to_string();
+        let echoed_q = parsed.get_str("query").unwrap_or(query).to_string();
+        let entries: Vec<CatalogEntryView> = parsed
+            .get_array("entries")
+            .map(|arr| arr.iter().map(parse_catalog_entry).collect())
+            .unwrap_or_default();
+
+        let stale = {
+            let mut st = self.inner.lock().unwrap();
+            if rev < st.latest_query_rev {
+                true
+            } else {
+                // Catalog revision change invalidates any active confirmation.
+                if !st.catalog_revision.is_empty()
+                    && !catalog_revision.is_empty()
+                    && st.catalog_revision != catalog_revision
+                {
+                    st.active_plan = None;
+                    st.status_message = "目录已变更，旧确认已失效，请重新预览".into();
+                }
+                st.applied_query_rev = rev;
+                st.catalog_revision = catalog_revision.clone();
+                st.catalog_top_provider = top_provider.clone();
+                st.catalog_error.clear();
+                st.entries = entries.clone();
+                if !st.selected_id.is_empty()
+                    && !st.entries.iter().any(|e| e.id == st.selected_id)
+                {
+                    st.selected_id.clear();
+                    st.active_plan = None;
+                }
+                false
+            }
+        };
+
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("rev", Value::Int(rev as i64));
+        out.insert("stale", Value::Bool(stale));
+        out.insert("catalog_revision", Value::Str(catalog_revision));
+        out.insert("provider", Value::Str(top_provider));
+        out.insert("query", Value::Str(echoed_q));
+        out.insert(
+            "entries",
+            Value::Array(entries.iter().map(CatalogEntryView::to_value).collect()),
+        );
+        out
+    }
+
+    pub fn refresh_inventory(&self) -> Value {
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => {
+                let mut st = self.inner.lock().unwrap();
+                st.inventory_error = err.get_str("message").unwrap_or("服务不可用").to_string();
+                return err;
+            }
+        };
+        let target = format!(
+            "/api/inventory?interface_version={}",
+            percent_encode_query(INTERFACE)
+        );
+        let resp = match send_http(port, "GET", &target, Some(&cred), None, self.config.timeout) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("已安装清单读取失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.inventory_error = msg.clone();
+                return err_response(0, "read_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.inventory_error = format!("{code}: {msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = redact(&format!("盘点响应解析失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.inventory_error = msg.clone();
+                return err_response(200, "invalid_schema", &msg);
+            }
+        };
+        let state_token = parsed.get_str("state_token").unwrap_or("").to_string();
+        let entries: Vec<InventoryEntryView> = parsed
+            .get_array("entries")
+            .map(|arr| arr.iter().map(parse_inventory_entry).collect())
+            .unwrap_or_default();
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.inventory_state_token = state_token.clone();
+            st.inventory = entries.clone();
+            st.inventory_error.clear();
+            // Re-reconcile any loaded tasks against the fresh inventory snapshot.
+            let inv = st.inventory.clone();
+            for task in &mut st.tasks {
+                let (label, verified) = reconcile_task(
+                    &task.state,
+                    &task.target_provider,
+                    &task.target_package_id,
+                    &task.target_scope,
+                    &task.target_version,
+                    &task.install_path,
+                    &inv,
+                );
+                task.reconciled_label = label;
+                task.verified = verified;
+            }
+        }
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("state_token", Value::Str(state_token));
+        out.insert(
+            "entries",
+            Value::Array(entries.iter().map(InventoryEntryView::to_value).collect()),
+        );
+        out
+    }
+
+    pub fn refresh_tasks(&self) -> Value {
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => {
+                let mut st = self.inner.lock().unwrap();
+                st.tasks_error = err.get_str("message").unwrap_or("服务不可用").to_string();
+                return err;
+            }
+        };
+        let target = format!(
+            "/api/tasks?interface_version={}",
+            percent_encode_query(INTERFACE)
+        );
+        let resp = match send_http(port, "GET", &target, Some(&cred), None, self.config.timeout) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("任务列表读取失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.tasks_error = msg.clone();
+                return err_response(0, "read_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.tasks_error = format!("{code}: {msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = redact(&format!("任务响应解析失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.tasks_error = msg.clone();
+                return err_response(200, "invalid_schema", &msg);
+            }
+        };
+        let raw_tasks = parsed.get_array("tasks").unwrap_or(&[]);
+        let tasks = {
+            let mut st = self.inner.lock().unwrap();
+            let list: Vec<TaskView> = raw_tasks
+                .iter()
+                .map(|t| parse_task_view(t, &st.inventory))
+                .collect();
+            st.tasks = list.clone();
+            st.tasks_error.clear();
+            list
+        };
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert(
+            "tasks",
+            Value::Array(tasks.iter().map(TaskView::to_value).collect()),
+        );
+        out
+    }
+
+    pub fn get_task(&self, task_id: &str) -> Value {
+        if task_id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "task_id 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        let target = format!(
+            "/api/tasks/{}?interface_version={}",
+            percent_encode_query(task_id),
+            percent_encode_query(INTERFACE)
+        );
+        let resp = match send_http(port, "GET", &target, Some(&cred), None, self.config.timeout) {
+            Ok(r) => r,
+            Err(e) => {
+                return err_response(0, "read_failed", &redact(&e, &cred));
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let inv = self.inner.lock().unwrap().inventory.clone();
+        let task = parse_task_view(&parsed, &inv);
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("task", task.to_value());
+        out
+    }
+
+    pub fn select_item(&self, id: &str) -> Value {
+        let mut st = self.inner.lock().unwrap();
+        if st.selected_id != id {
+            st.selected_id = id.to_string();
+            // Switching target strictly invalidates any prior plan preview.
+            st.active_plan = None;
+            st.status_message = if id.is_empty() {
+                "已返回发现列表".into()
+            } else {
+                format!("已打开详情（未提交）：{id}")
+            };
+        }
+        self.build_view_locked(&st)
+    }
+
+    pub fn cancel_plan(&self) -> Value {
+        let mut st = self.inner.lock().unwrap();
+        st.active_plan = None;
+        st.status_message = "已取消确认（未产生安装任务）".into();
+        self.build_view_locked(&st)
+    }
+
+    pub fn request_plan(&self, id: &str) -> Value {
+        if id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "id 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        // First-phase write boundary: only auto-pacs user applications are planned.
+        {
+            let st = self.inner.lock().unwrap();
+            if let Some(entry) = st.entries.iter().find(|e| e.id == id) {
+                if !entry.can_install {
+                    return err_response(403, "unsupported_action", &entry.action_note);
+                }
+            }
+            // Clear any old plan before requesting a new one.
+        }
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.active_plan = None;
+            st.upstream_plan_calls += 1;
+        }
+        let mut body = Value::object();
+        body.insert("interface_version", Value::Str(INTERFACE.into()));
+        body.insert("cred", Value::Str(cred.clone()));
+        body.insert("id", Value::Str(id.to_string()));
+        body.insert("op", Value::Str("install".into()));
+        body.insert("scope", Value::Str("user".into()));
+        let resp = match send_http(
+            port,
+            "POST",
+            "/api/plan",
+            None,
+            Some(&body.to_json()),
+            self.config.timeout,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("预览请求失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.status_message = msg.clone();
+                return err_response(0, "read_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = format!("预览失败：{msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let plan = parse_plan_view(&parsed, "", now_ms());
+        let mut st = self.inner.lock().unwrap();
+        if plan.requires_elevation {
+            st.status_message = "该计划需要提权：首期禁止意外提权，已阻止提交".into();
+        } else if plan.expired {
+            st.status_message = "计划已过期，请重新预览".into();
+        } else {
+            st.status_message = format!("已生成安装计划：{}（确认后才会提交）", plan.plan_id);
+        }
+        st.selected_id = plan.id.clone();
+        st.active_plan = Some(plan.clone());
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("plan", plan.to_value());
+        out
+    }
+
+    pub fn submit_plan(&self, plan_id: &str, requested_key: Option<&str>) -> Value {
+        if plan_id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "plan_id 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        let key = {
+            let mut st = self.inner.lock().unwrap();
+            let Some(plan) = st.active_plan.clone() else {
+                st.status_message = "没有有效的预览计划，请重新预览".into();
+                return err_response(409, "plan_invalidated", "没有有效的预览计划，请重新预览");
+            };
+            if plan.plan_id != plan_id {
+                st.status_message = "确认计划与当前目标不匹配，请重新预览".into();
+                return err_response(409, "plan_invalidated", "确认计划与当前目标不匹配，请重新预览");
+            }
+            if plan.requires_elevation {
+                st.status_message = "禁止接收意外提权，未提交安装".into();
+                return err_response(403, "elevation_refused", "禁止接收意外提权，未提交安装");
+            }
+            let current = now_ms();
+            if plan.expires_at_ms > 0 && current >= plan.expires_at_ms {
+                if let Some(active) = st.active_plan.as_mut() {
+                    active.expired = true;
+                }
+                st.status_message = "计划已过期，请重新预览".into();
+                return err_response(409, "plan_expired", "计划已过期，请重新预览");
+            }
+            // Reuse stable idempotency key bound to this confirmation!
+            let stable_key = match requested_key.filter(|k| !k.trim().is_empty()) {
+                Some(k) => k.to_string(),
+                None => plan.idempotency_key.clone(),
+            };
+            st.upstream_submit_calls += 1;
+            stable_key
+        };
+
+        let mut body = Value::object();
+        body.insert("interface_version", Value::Str(INTERFACE.into()));
+        body.insert("cred", Value::Str(cred.clone()));
+        body.insert("plan_id", Value::Str(plan_id.to_string()));
+        body.insert("idempotency_key", Value::Str(key.clone()));
+
+        let resp = match send_http(
+            port,
+            "POST",
+            "/api/submit",
+            None,
+            Some(&body.to_json()),
+            self.config.timeout,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                // Keep active_plan + idempotency_key so the user can safely check/retry without duplicate task.
+                let msg = redact(&format!("提交回执中断，请核对任务列表或重试同一确认：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.status_message = msg.clone();
+                let mut out = err_response(0, "receipt_lost", &msg);
+                out.insert("idempotency_key", Value::Str(key));
+                return out;
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            if code == "state_changed" || code == "plan_expired" {
+                st.active_plan = None;
+            }
+            st.status_message = format!("提交被拒绝：{msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let task_id = parsed.get_str("task_id").unwrap_or("").to_string();
+        let receipt_status = parsed.get_str("status").unwrap_or("created").to_string();
+        let task_state = parsed.get_str("state").unwrap_or("queued").to_string();
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.last_task_id = task_id.clone();
+            st.active_plan = None;
+            st.status_message = format!("已受理任务 {task_id}（{receipt_status} · {task_state}）");
+        }
+        let _ = self.refresh_inventory();
+        let _ = self.refresh_tasks();
+
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("task_id", Value::Str(task_id));
+        out.insert("status", Value::Str(receipt_status));
+        out.insert("state", Value::Str(task_state));
+        out.insert("idempotency_key", Value::Str(key));
+        out
+    }
+
+    /// Calls `POST /api/retry` to produce a NEW preview plan ONLY. Never submits.
+    pub fn retry_preview(&self, task_id: &str) -> Value {
+        if task_id.trim().is_empty() {
+            return err_response(400, "invalid_argument", "task_id 不能为空");
+        }
+        let (port, cred) = match self.require_ready_port() {
+            Ok(p) => p,
+            Err(err) => return err,
+        };
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.active_plan = None;
+            st.upstream_retry_calls += 1;
+        }
+        let mut body = Value::object();
+        body.insert("interface_version", Value::Str(INTERFACE.into()));
+        body.insert("cred", Value::Str(cred.clone()));
+        body.insert("task_id", Value::Str(task_id.to_string()));
+        let resp = match send_http(
+            port,
+            "POST",
+            "/api/retry",
+            None,
+            Some(&body.to_json()),
+            self.config.timeout,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                let msg = redact(&format!("重试预览失败：{e}"), &cred);
+                let mut st = self.inner.lock().unwrap();
+                st.status_message = msg.clone();
+                return err_response(0, "read_failed", &msg);
+            }
+        };
+        if resp.status != 200 {
+            let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
+            let mut st = self.inner.lock().unwrap();
+            st.status_message = format!("无法重试：{msg}");
+            return err_response(resp.status, &code, &msg);
+        }
+        let parsed = match crate::json::parse(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
+        };
+        let plan = parse_plan_view(&parsed, task_id, now_ms());
+        let mut st = self.inner.lock().unwrap();
+        st.selected_id = plan.id.clone();
+        st.active_plan = Some(plan.clone());
+        st.status_message = format!("已生成重试预览 {}（须再次确认后才会提交）", plan.plan_id);
+        let mut out = Value::object();
+        out.insert("ok", Value::Bool(true));
+        out.insert("http_status", Value::Int(200));
+        out.insert("plan", plan.to_value());
+        out
+    }
+
+    pub fn reload_all(&self) -> Value {
+        let _ = self.check_session();
+        let ready = self.inner.lock().unwrap().session_ready;
+        if ready {
+            let q = self.inner.lock().unwrap().query.clone();
+            let _ = self.query_catalog(&q, None);
+            let _ = self.refresh_inventory();
+            let _ = self.refresh_tasks();
+        }
+        self.view()
+    }
+
+    pub fn view(&self) -> Value {
+        let st = self.inner.lock().unwrap();
+        self.build_view_locked(&st)
+    }
+
+    fn build_view_locked(&self, st: &InnerState) -> Value {
+        let current = now_ms();
+        let mut out = Value::object();
+        out.insert("session_ready", Value::Bool(st.session_ready));
+        out.insert("session_state", Value::Str(st.session_state.clone()));
+        out.insert("session_error_code", Value::Str(st.session_error_code.clone()));
+        out.insert(
+            "session_error_message",
+            Value::Str(st.session_error_message.clone()),
+        );
+        out.insert("service_base", Value::Str(st.service_base.clone()));
+        out.insert("query", Value::Str(st.query.clone()));
+        out.insert("catalog_revision", Value::Str(st.catalog_revision.clone()));
+        out.insert("catalog_error", Value::Str(st.catalog_error.clone()));
+        out.insert("selected_id", Value::Str(st.selected_id.clone()));
+        out.insert("last_task_id", Value::Str(st.last_task_id.clone()));
+        out.insert("inventory_error", Value::Str(st.inventory_error.clone()));
+        out.insert("tasks_error", Value::Str(st.tasks_error.clone()));
+        out.insert("status_message", Value::Str(st.status_message.clone()));
+        out.insert("upstream_plan_calls", Value::Int(st.upstream_plan_calls as i64));
+        out.insert("upstream_submit_calls", Value::Int(st.upstream_submit_calls as i64));
+        out.insert("upstream_retry_calls", Value::Int(st.upstream_retry_calls as i64));
+
+        out.insert(
+            "entries",
+            Value::Array(st.entries.iter().map(CatalogEntryView::to_value).collect()),
+        );
+        out.insert(
+            "inventory",
+            Value::Array(st.inventory.iter().map(InventoryEntryView::to_value).collect()),
+        );
+        out.insert(
+            "tasks",
+            Value::Array(st.tasks.iter().map(TaskView::to_value).collect()),
+        );
+
+        let selected = st
+            .entries
+            .iter()
+            .find(|e| e.id == st.selected_id)
+            .cloned();
+        out.insert(
+            "has_selected",
+            Value::Bool(selected.is_some()),
+        );
+        out.insert(
+            "selected_title",
+            Value::Str(selected.as_ref().map(|e| e.title.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_provider",
+            Value::Str(selected.as_ref().map(|e| e.provider.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_package_id",
+            Value::Str(selected.as_ref().map(|e| e.package_id.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_scope",
+            Value::Str(selected.as_ref().map(|e| e.scope.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_version",
+            Value::Str(selected.as_ref().map(|e| e.version.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_can_install",
+            Value::Bool(selected.as_ref().map(|e| e.can_install).unwrap_or(false)),
+        );
+        out.insert(
+            "selected_action_note",
+            Value::Str(selected.as_ref().map(|e| e.action_note.clone()).unwrap_or_default()),
+        );
+
+        let plan = st.active_plan.clone().map(|mut p| {
+            if p.expires_at_ms > 0 && current >= p.expires_at_ms {
+                p.expired = true;
+            }
+            p
+        });
+        out.insert("has_plan", Value::Bool(plan.is_some()));
+        out.insert("plan_id", Value::Str(plan.as_ref().map(|p| p.plan_id.clone()).unwrap_or_default()));
+        out.insert("plan_target_id", Value::Str(plan.as_ref().map(|p| p.id.clone()).unwrap_or_default()));
+        out.insert("plan_title", Value::Str(plan.as_ref().map(|p| p.title.clone()).unwrap_or_default()));
+        out.insert("plan_provider", Value::Str(plan.as_ref().map(|p| p.provider.clone()).unwrap_or_default()));
+        out.insert("plan_version", Value::Str(plan.as_ref().map(|p| p.target_version.clone()).unwrap_or_default()));
+        out.insert("plan_install_path", Value::Str(plan.as_ref().map(|p| p.install_path.clone()).unwrap_or_default()));
+        out.insert("plan_size_label", Value::Str(plan.as_ref().map(|p| p.download_size_label.clone()).unwrap_or_default()));
+        out.insert("plan_requires_elevation", Value::Bool(plan.as_ref().map(|p| p.requires_elevation).unwrap_or(false)));
+        out.insert("plan_expired", Value::Bool(plan.as_ref().map(|p| p.expired).unwrap_or(false)));
+        out.insert(
+            "plan_can_confirm",
+            Value::Bool(
+                plan.as_ref()
+                    .map(|p| !p.requires_elevation && !p.expired && !p.plan_id.is_empty())
+                    .unwrap_or(false),
+            ),
+        );
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn validates_loopback_urls_and_never_defaults() {
+        assert!(validate_service_url("").is_err());
+        assert!(validate_service_url("https://127.0.0.1:17861").is_err());
+        assert!(validate_service_url("http://example.com:17861").is_err());
+        assert!(validate_service_url("http://127.0.0.1:0").is_err());
+        assert!(validate_service_url("http://127.0.0.1:17861/extra").is_err());
+        assert_eq!(
+            validate_service_url("http://127.0.0.1:17861"),
+            Ok(("http://127.0.0.1:17861".into(), 17861))
+        );
+    }
+
+    #[test]
+    fn percent_encodes_utf8_and_plus_round_trip() {
+        let raw = "中文 编辑器 C++";
+        let enc = percent_encode_query(raw);
+        assert!(enc.contains("%2B%2B"));
+        assert!(enc.contains("%20"));
+        assert!(!enc.contains('+'));
+        assert_eq!(percent_decode_query(&enc).unwrap(), raw);
+    }
+
+    #[test]
+    fn reconciles_succeeded_task_strictly_against_inventory() {
+        let inv = vec![InventoryEntryView {
+            provider: "auto-pacs".into(),
+            package_id: "demo-a".into(),
+            source: "fixture".into(),
+            scope: "user".into(),
+            version: "1.0.0".into(),
+            ownership: "managed".into(),
+            install_path: "/tmp/apps/demo-a".into(),
+        }];
+        assert_eq!(
+            reconcile_task("succeeded", "auto-pacs", "demo-a", "user", "1.0.0", "/tmp/apps/demo-a", &inv),
+            ("安装完成".into(), true)
+        );
+        // Version mismatch must NEVER show success.
+        assert_eq!(
+            reconcile_task("succeeded", "auto-pacs", "demo-a", "user", "2.0.0", "/tmp/apps/demo-a", &inv),
+            ("待核实".into(), false)
+        );
+        // Missing inventory entry must NEVER show success.
+        assert_eq!(
+            reconcile_task("succeeded", "auto-pacs", "demo-b", "user", "1.0.0", "", &inv),
+            ("待核实".into(), false)
+        );
+    }
+
+    #[test]
+    fn stale_catalog_response_does_not_overwrite_newer_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cred = "ephemeral-secret-token-xyz";
+        let cred_clone = cred.to_string();
+
+        let handle = thread::spawn(move || {
+            for idx in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if idx == 0 {
+                    r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string()
+                } else if req.contains("first") {
+                    assert!(req.contains(&format!("Authorization: Bearer {cred_clone}")));
+                    assert!(!req.contains("cred="));
+                    thread::sleep(Duration::from_millis(120));
+                    r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"first","entries":[{"id":"old","title":"Old","mapping":{"provider":"auto-pacs","package_id":"old","scope":"user","version":"1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string()
+                } else {
+                    assert!(req.contains(&format!("Authorization: Bearer {cred_clone}")));
+                    assert!(!req.contains("cred="));
+                    r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"second","entries":[{"id":"new","title":"New","mapping":{"provider":"auto-pacs","package_id":"new","scope":"user","version":"2.0"},"actions":["install"],"availability":"supported"}]}"#.to_string()
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: cred.into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+
+        let c1 = client.clone();
+        let t1 = thread::spawn(move || c1.query_catalog("first", Some(1)));
+        thread::sleep(Duration::from_millis(30));
+        let r2 = client.query_catalog("second", Some(2));
+        let r1 = t1.join().unwrap();
+
+        assert_eq!(r2.get_bool("stale"), Some(false));
+        assert_eq!(r1.get_bool("stale"), Some(true));
+        let view = client.view();
+        assert_eq!(view.get_str("query"), Some("second"));
+        let entries = view.get_array("entries").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].get_str("id"), Some("new"));
+        // Verify credential never leaks into view.
+        assert!(!view.to_json().contains(cred));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn blocks_elevation_and_expired_plans_with_zero_submits() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => format!(
+                        r#"{{"plan_id":"p-elev","id":"a","title":"A","op":"install","target":{{"provider":"auto-pacs","package_id":"a","scope":"user","source":"s"}},"requires_elevation":true,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    ),
+                    _ => format!(
+                        r#"{{"plan_id":"p-exp","id":"a","title":"A","op":"install","target":{{"provider":"auto-pacs","package_id":"a","scope":"user","source":"s"}},"requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() - 1000
+                    ),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let p1 = client.request_plan("a");
+        assert_eq!(p1.get_bool("ok"), Some(true));
+        let s1 = client.submit_plan("p-elev", None);
+        assert_eq!(s1.get_str("code"), Some("elevation_refused"));
+
+        let p2 = client.request_plan("a");
+        assert_eq!(p2.get_bool("ok"), Some(true));
+        let s2 = client.submit_plan("p-exp", None);
+        assert_eq!(s2.get_str("code"), Some("plan_expired"));
+
+        let view = client.view();
+        assert_eq!(view.get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
+    }
+}

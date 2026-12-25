@@ -1,0 +1,662 @@
+// src/front/app.at — Auto Store standalone window (PLAN-001, auto.install/1)
+//
+// First-phase boundary:
+// - Discover -> Detail -> Confirm Plan -> Submit (idempotent) -> Tasks & Installed reconciliation
+// - Never guesses a service port or carries credentials in UI state or URLs
+// - No unimplemented open/update/uninstall/cancel/percentage controls
+// - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
+
+use back.api: store_reload, store_search, store_select, store_cancel_plan, store_plan, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use themes.themes: Auto
+
+style tab_btn_active = "px-3 py-1.5 rounded-md border border-primary bg-primary text-primary-foreground text-sm font-medium"
+style tab_btn_idle = "px-3 py-1.5 rounded-md border border-border bg-card text-foreground text-sm hover:bg-muted"
+style primary_btn = "px-3 py-1.5 rounded-md border border-primary bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90"
+style secondary_btn = "px-3 py-1.5 rounded-md border border-border bg-card text-foreground text-sm hover:bg-muted"
+style card_box = "p-3 rounded-md border border-border bg-card gap-2"
+style entry_row_idle = "p-3 rounded-md border border-border bg-card gap-1"
+style caption_text = "text-xs text-muted-foreground"
+style section_title = "text-sm font-semibold text-foreground"
+style warn_text = "text-xs text-warning"
+style err_text = "text-xs text-destructive"
+style ok_text = "text-xs text-success"
+
+fn session_badge(ready bool, state str) str {
+    if ready {
+        return "已连接 · auto.install/1"
+    }
+    if state == "missing_config" { return "未配置服务地址" }
+    if state == "invalid_url" { return "服务地址非法" }
+    if state == "missing_cred" { return "缺少会话凭据" }
+    if state == "service_unreachable" { return "服务不可达" }
+    if state == "protocol_mismatch" { return "协议版本不匹配" }
+    return "等待连接"
+}
+
+widget App {
+    msg {
+        ReloadAll,
+        TabDiscover,
+        TabTasks,
+        TabInstalled,
+        ToggleDark,
+        QueryChanged(str),
+        RunSearch,
+        SelectPrev,
+        SelectNext,
+        SelectItem(str),
+        OpenDetail,
+        BackToDiscover,
+        RequestPlan,
+        ConfirmInstall,
+        CancelPlan,
+        RetryTask(str)
+    }
+
+    model {
+        var dark_mode bool = false
+        var active_tab str = "discover"
+        var tab_label str = "发现"
+        var session_ready bool = false
+        var session_state str = "unchecked"
+        var session_badge_text str = "等待连接"
+        var session_error_message str = ""
+        var service_base str = ""
+        var query str = ""
+        var query_rev int = 0
+        var catalog_revision str = ""
+        var catalog_error str = ""
+        var entries List<CatalogEntry> = []
+        var inventory List<InventoryEntry> = []
+        var tasks List<TaskEntry> = []
+        var inventory_error str = ""
+        var tasks_error str = ""
+        var selected_id str = ""
+        var detail_open bool = false
+        var has_selected bool = false
+        var selected_title str = ""
+        var selected_provider str = ""
+        var selected_package_id str = ""
+        var selected_scope str = ""
+        var selected_version str = ""
+        var selected_can_install bool = false
+        var selected_action_note str = ""
+        var has_plan bool = false
+        var plan_id str = ""
+        var plan_target_id str = ""
+        var plan_title str = ""
+        var plan_provider str = ""
+        var plan_version str = ""
+        var plan_install_path str = ""
+        var plan_size_label str = ""
+        var plan_requires_elevation bool = false
+        var plan_expired bool = false
+        var plan_can_confirm bool = false
+        var last_task_id str = ""
+        var status_message str = "点击“刷新”以连接可信安装服务"
+    }
+
+    design {
+        theme: "Auto"
+        mode: if .dark_mode { "dark" } else { "light" }
+    }
+
+    on {
+        .ToggleDark -> {
+            .dark_mode = !.dark_mode
+        }
+        .TabDiscover -> {
+            .active_tab = "discover"
+            .tab_label = "发现"
+        }
+        .TabTasks -> {
+            .active_tab = "tasks"
+            .tab_label = "任务"
+            .detail_open = false
+            let v = store_reload().wait
+            .session_ready = v.session_ready
+            .session_state = v.session_state
+            .session_badge_text = session_badge(v.session_ready, v.session_state)
+            .session_error_message = v.session_error_message
+            .service_base = v.service_base
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .inventory_error = v.inventory_error
+            .tasks_error = v.tasks_error
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+        }
+        .TabInstalled -> {
+            .active_tab = "installed"
+            .tab_label = "已安装"
+            .detail_open = false
+            let v = store_reload().wait
+            .session_ready = v.session_ready
+            .session_state = v.session_state
+            .session_badge_text = session_badge(v.session_ready, v.session_state)
+            .session_error_message = v.session_error_message
+            .service_base = v.service_base
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .inventory_error = v.inventory_error
+            .tasks_error = v.tasks_error
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+        }
+        .ReloadAll -> {
+            let v = store_reload().wait
+            .session_ready = v.session_ready
+            .session_state = v.session_state
+            .session_badge_text = session_badge(v.session_ready, v.session_state)
+            .session_error_message = v.session_error_message
+            .service_base = v.service_base
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .inventory = v.inventory
+            .tasks = v.tasks
+            .inventory_error = v.inventory_error
+            .tasks_error = v.tasks_error
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_action_note = v.selected_action_note
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_target_id = v.plan_target_id
+            .plan_title = v.plan_title
+            .plan_provider = v.plan_provider
+            .plan_version = v.plan_version
+            .plan_install_path = v.plan_install_path
+            .plan_size_label = v.plan_size_label
+            .plan_requires_elevation = v.plan_requires_elevation
+            .plan_expired = v.plan_expired
+            .plan_can_confirm = v.plan_can_confirm
+            .last_task_id = v.last_task_id
+            .status_message = v.status_message
+        }
+        .QueryChanged(q) -> {
+            .query = q
+            .query_rev = .query_rev + 1
+            let v = store_search(q, .query_rev).wait
+            .session_ready = v.session_ready
+            .session_state = v.session_state
+            .session_badge_text = session_badge(v.session_ready, v.session_state)
+            .session_error_message = v.session_error_message
+            .service_base = v.service_base
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .RunSearch -> {
+            .query_rev = .query_rev + 1
+            let v = store_search(.query, .query_rev).wait
+            .session_ready = v.session_ready
+            .session_state = v.session_state
+            .session_badge_text = session_badge(v.session_ready, v.session_state)
+            .session_error_message = v.session_error_message
+            .service_base = v.service_base
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .SelectPrev -> {
+            var prev_id str = ""
+            var found bool = false
+            for e in .entries {
+                if !found {
+                    if e.id == .selected_id && prev_id != "" {
+                        .selected_id = prev_id
+                        found = true
+                    } else {
+                        prev_id = e.id
+                    }
+                }
+            }
+            if !found && prev_id != "" {
+                .selected_id = prev_id
+            }
+            let v = store_select(.selected_id).wait
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_action_note = v.selected_action_note
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .SelectNext -> {
+            var pick_next bool = false
+            var first_id str = ""
+            var next_id str = ""
+            for e in .entries {
+                if first_id == "" {
+                    first_id = e.id
+                }
+                if pick_next && next_id == "" {
+                    next_id = e.id
+                }
+                if e.id == .selected_id {
+                    pick_next = true
+                }
+            }
+            if next_id != "" {
+                .selected_id = next_id
+            } else if first_id != "" {
+                .selected_id = first_id
+            }
+            let v = store_select(.selected_id).wait
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_action_note = v.selected_action_note
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .SelectItem(id) -> {
+            let v = store_select(id).wait
+            .selected_id = v.selected_id
+            .detail_open = v.has_selected
+            .has_selected = v.has_selected
+            .selected_title = v.selected_title
+            .selected_provider = v.selected_provider
+            .selected_package_id = v.selected_package_id
+            .selected_scope = v.selected_scope
+            .selected_version = v.selected_version
+            .selected_can_install = v.selected_can_install
+            .selected_action_note = v.selected_action_note
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .OpenDetail -> {
+            var target_id str = .selected_id
+            if target_id == "" {
+                for e in .entries {
+                    if target_id == "" {
+                        target_id = e.id
+                    }
+                }
+            }
+            if target_id != "" {
+                let v = store_select(target_id).wait
+                .selected_id = v.selected_id
+                .detail_open = v.has_selected
+                .has_selected = v.has_selected
+                .selected_title = v.selected_title
+                .selected_provider = v.selected_provider
+                .selected_package_id = v.selected_package_id
+                .selected_scope = v.selected_scope
+                .selected_version = v.selected_version
+                .selected_can_install = v.selected_can_install
+                .selected_action_note = v.selected_action_note
+                .has_plan = v.has_plan
+                .plan_can_confirm = v.plan_can_confirm
+                .status_message = v.status_message
+            }
+        }
+        .BackToDiscover -> {
+            let v = store_cancel_plan().wait
+            .detail_open = false
+            .has_plan = v.has_plan
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .RequestPlan -> {
+            if .selected_id != "" {
+                let v = store_plan(.selected_id).wait
+                .has_plan = v.has_plan
+                .plan_id = v.plan_id
+                .plan_target_id = v.plan_target_id
+                .plan_title = v.plan_title
+                .plan_provider = v.plan_provider
+                .plan_version = v.plan_version
+                .plan_install_path = v.plan_install_path
+                .plan_size_label = v.plan_size_label
+                .plan_requires_elevation = v.plan_requires_elevation
+                .plan_expired = v.plan_expired
+                .plan_can_confirm = v.plan_can_confirm
+                .status_message = v.status_message
+            }
+        }
+        .ConfirmInstall -> {
+            if .has_plan && .plan_can_confirm && .plan_id != "" {
+                let v = store_submit(.plan_id).wait
+                .has_plan = v.has_plan
+                .plan_can_confirm = v.plan_can_confirm
+                .last_task_id = v.last_task_id
+                .tasks = v.tasks
+                .inventory = v.inventory
+                .status_message = v.status_message
+                if v.last_task_id != "" {
+                    .active_tab = "tasks"
+                    .tab_label = "任务"
+                    .detail_open = false
+                }
+            }
+        }
+        .CancelPlan -> {
+            let v = store_cancel_plan().wait
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .RetryTask(tid) -> {
+            let v = store_retry(tid).wait
+            .active_tab = "discover"
+            .tab_label = "发现"
+            .detail_open = v.has_plan
+            .selected_id = v.selected_id
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_target_id = v.plan_target_id
+            .plan_title = v.plan_title
+            .plan_provider = v.plan_provider
+            .plan_version = v.plan_version
+            .plan_install_path = v.plan_install_path
+            .plan_size_label = v.plan_size_label
+            .plan_requires_elevation = v.plan_requires_elevation
+            .plan_expired = v.plan_expired
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+    }
+
+    view {
+        col {
+            style: "w-full h-full p-4 gap-3 bg-background text-foreground"
+
+            row {
+                style: "items-center justify-between gap-2 pb-2 border-b border-border"
+                row {
+                    style: "items-center gap-2"
+                    text "Auto Store · 软件中心" { style: "text-lg font-semibold text-foreground" }
+                    if .session_ready {
+                        text .session_badge_text { style: ok_text }
+                    } else {
+                        text .session_badge_text { style: warn_text }
+                    }
+                }
+                row {
+                    style: "items-center gap-2"
+                    if .active_tab == "discover" {
+                        button "发现" {
+                            onclick: .TabDiscover
+                            style: tab_btn_active
+                        }
+                    } else {
+                        button "发现" {
+                            onclick: .TabDiscover
+                            style: tab_btn_idle
+                        }
+                    }
+                    if .active_tab == "tasks" {
+                        button "任务" {
+                            onclick: .TabTasks
+                            style: tab_btn_active
+                        }
+                    } else {
+                        button "任务" {
+                            onclick: .TabTasks
+                            style: tab_btn_idle
+                        }
+                    }
+                    if .active_tab == "installed" {
+                        button "已安装" {
+                            onclick: .TabInstalled
+                            style: tab_btn_active
+                        }
+                    } else {
+                        button "已安装" {
+                            onclick: .TabInstalled
+                            style: tab_btn_idle
+                        }
+                    }
+                    button "刷新" {
+                        onclick: .ReloadAll
+                        style: secondary_btn
+                    }
+                    button "主题" {
+                        onclick: .ToggleDark
+                        style: secondary_btn
+                    }
+                }
+            }
+
+            if !.session_ready && .session_error_message != "" {
+                col {
+                    style: card_box
+                    text .session_error_message { style: err_text }
+                }
+            }
+
+            if .active_tab == "discover" {
+                row {
+                    style: "items-center gap-2"
+                    input (placeholder: "搜索软件名称、ID 或用途（空查询列出全部）", value: .query, style: "flex-1 px-3 py-2 rounded-md border border-border bg-card text-foreground text-sm") {
+                        oninput: .QueryChanged
+                        onkeydown.enter: .OpenDetail
+                    }
+                    button "搜索" {
+                        onclick: .RunSearch
+                        style: primary_btn
+                    }
+                    button "↑" {
+                        onclick: .SelectPrev
+                        style: secondary_btn
+                    }
+                    button "↓" {
+                        onclick: .SelectNext
+                        style: secondary_btn
+                    }
+                    button "详情" {
+                        onclick: .OpenDetail
+                        style: secondary_btn
+                    }
+                }
+
+                if .catalog_error != "" {
+                    col {
+                        style: card_box
+                        text "目录服务不可用：" + .catalog_error { style: err_text }
+                        text "您仍可切换到“任务”或“已安装”查看本机状态。" { style: caption_text }
+                    }
+                }
+
+                if .has_plan {
+                    col {
+                        style: card_box
+                        text "确认安装计划" { style: section_title }
+                        text "产品: " + .plan_title + " (" + .plan_target_id + ")" { style: "text-sm text-foreground" }
+                        text "版本: " + .plan_version + " · 来源: " + .plan_provider { style: caption_text }
+                        text "下载大小: " + .plan_size_label { style: caption_text }
+                        text "安装路径: " + .plan_install_path { style: caption_text }
+                        if .plan_requires_elevation {
+                            text "需要系统提权：首期禁止意外提权，已阻止提交。" { style: err_text }
+                        } else {
+                            text "权限: 普通用户级（无需提权）" { style: ok_text }
+                        }
+                        if .plan_expired {
+                            text "计划已过期，请返回并重新预览。" { style: err_text }
+                        }
+                        row {
+                            style: "items-center gap-2"
+                            if .plan_can_confirm {
+                                button "确认安装" {
+                                    onclick: .ConfirmInstall
+                                    style: primary_btn
+                                }
+                            }
+                            button "重新预览" {
+                                onclick: .RequestPlan
+                                style: secondary_btn
+                            }
+                            button "返回" {
+                                onclick: .CancelPlan
+                                style: secondary_btn
+                            }
+                        }
+                    }
+                }
+
+                if .detail_open && .has_selected && !.has_plan {
+                    col {
+                        style: card_box
+                        text "软件详情: " + .selected_title { style: section_title }
+                        text "包 ID: " + .selected_package_id + " · 来源: " + .selected_provider + " · 范围: " + .selected_scope { style: caption_text }
+                        text "版本: " + .selected_version { style: caption_text }
+                        if .selected_can_install {
+                            text .selected_action_note { style: ok_text }
+                        } else {
+                            text .selected_action_note { style: warn_text }
+                        }
+                        row {
+                            style: "items-center gap-2"
+                            if .selected_can_install {
+                                button "预览安装" {
+                                    onclick: .RequestPlan
+                                    style: primary_btn
+                                }
+                            }
+                            button "返回" {
+                                onclick: .BackToDiscover
+                                style: secondary_btn
+                            }
+                        }
+                    }
+                }
+
+                if !.detail_open && !.has_plan {
+                    col {
+                        style: "gap-2"
+                        for e in .entries {
+                            col {
+                                style: entry_row_idle
+                                row {
+                                    style: "items-center justify-between gap-2"
+                                    text e.title { style: section_title }
+                                    text e.provider { style: caption_text }
+                                }
+                                text e.summary { style: caption_text }
+                                text e.action_note { style: caption_text }
+                                row {
+                                    style: "items-center justify-between gap-2"
+                                    text e.id { style: caption_text }
+                                    button "查看详情" {
+                                        onclick: .SelectItem(e.id)
+                                        style: secondary_btn
+                                    }
+                                }
+                            }
+                        }
+                        if .session_ready && .catalog_error == "" && .entries.len() == 0 {
+                            text "未找到匹配的软件条目" { style: caption_text }
+                        }
+                    }
+                }
+            }
+
+            if .active_tab == "tasks" {
+                col {
+                    style: "gap-2"
+                    text "任务列表（关闭窗口不终止已提交任务）" { style: section_title }
+                    if .tasks_error != "" {
+                        text "任务读取失败：" + .tasks_error { style: err_text }
+                    }
+                    for t in .tasks {
+                        col {
+                            style: card_box
+                            row {
+                                style: "items-center justify-between gap-2"
+                                text t.task_id { style: section_title }
+                                text t.reconciled_label { style: caption_text }
+                            }
+                            text t.id { style: caption_text }
+                            text t.state { style: caption_text }
+                            text t.target_version { style: caption_text }
+                            if t.failure_message != "" {
+                                text t.failure_message { style: err_text }
+                            }
+                            if t.retryable {
+                                row {
+                                    style: "items-center gap-2"
+                                    button "重新预览重试" {
+                                        onclick: .RetryTask(t.task_id)
+                                        style: secondary_btn
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if .session_ready && .tasks_error == "" && .tasks.len() == 0 {
+                        text "暂无安装任务" { style: caption_text }
+                    }
+                }
+            }
+
+            if .active_tab == "installed" {
+                col {
+                    style: "gap-2"
+                    text "已安装应用（以服务盘点回读为准）" { style: section_title }
+                    if .inventory_error != "" {
+                        text "已安装清单读取失败：" + .inventory_error { style: err_text }
+                    }
+                    for inv in .inventory {
+                        col {
+                            style: card_box
+                            row {
+                                style: "items-center justify-between gap-2"
+                                text inv.package_id { style: section_title }
+                                text inv.version { style: caption_text }
+                            }
+                            text inv.provider { style: caption_text }
+                            text inv.scope { style: caption_text }
+                            if inv.install_path != "" {
+                                text inv.install_path { style: caption_text }
+                            }
+                        }
+                    }
+                    if .session_ready && .inventory_error == "" && .inventory.len() == 0 {
+                        text "暂无已安装记录" { style: caption_text }
+                    }
+                }
+            }
+
+            row {
+                style: "items-center justify-between gap-2 pt-2 border-t border-border"
+                text .tab_label + " · " + .status_message { style: caption_text }
+                if .catalog_revision != "" {
+                    text "目录修订: " + .catalog_revision { style: caption_text }
+                }
+            }
+        }
+    }
+}

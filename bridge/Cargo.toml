@@ -1,0 +1,8 @@
+[package]
+name = "auto-store-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency loopback HTTP bridge for Auto Store (auto.install/1)"
+license = "MIT"
+
+[dependencies]
