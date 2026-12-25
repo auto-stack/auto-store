@@ -1,30 +1,37 @@
-// src/front/app.at — Auto Store standalone window (PLAN-001, auto.install/1)
+// src/front/app.at — Auto Store standalone window (PLAN-001 + PLAN-002 Slice A)
 //
-// Visual baseline: docs/designs/mockups/01-discover-light.jpg .. 05-installed-dark.jpg
-// First-phase boundary:
-// - Discover -> Detail -> Confirm Plan -> Submit (idempotent) -> Tasks & Installed reconciliation
+// Visual baseline: docs/designs/mockups/01..07 (v2 storefront: 06-discover-storefront-light.jpg, 07-detail-rich-light.jpg)
+// Safety & scope invariants:
+// - Discover 2.0 (Spotlight + filter pills + 2-col grid) -> Rich Detail 2.0 -> Confirm Plan / One-click QuickInstall -> Tasks & Installed
+// - Auto-polls `/api/store/poll` ONLY when active tasks exist (`active_tasks_count > 0`); zero background requests when idle
 // - Never guesses a service port or carries credentials in UI state or URLs
 // - No unimplemented open/update/uninstall/cancel/percentage controls
 // - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
 
-use back.api: store_reload, store_search, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
-style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center gap-2.5 bg-primary/10 text-primary text-sm font-medium"
-style nav_btn_idle = "w-full px-3 py-2 rounded-lg border-0 flex items-center gap-2.5 bg-transparent text-sidebar-foreground text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center justify-between gap-2 bg-primary/10 text-primary text-sm font-medium"
+style nav_btn_idle = "w-full px-3 py-2 rounded-lg border-0 flex items-center justify-between gap-2 bg-transparent text-sidebar-foreground text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+style filter_pill_active = "h-7 w-auto px-3 rounded-full border border-primary bg-primary text-primary-foreground text-xs font-medium flex items-center gap-1"
+style filter_pill_idle = "h-7 w-auto px-3 rounded-full border border-border bg-muted text-muted-foreground text-xs flex items-center gap-1 hover:bg-accent hover:text-foreground"
 style primary_btn = "h-9 w-auto px-3.5 rounded-lg border border-primary bg-primary text-primary-foreground text-sm font-medium flex items-center gap-1.5 hover:bg-primary/90"
 style secondary_btn = "h-9 w-auto px-3 rounded-lg border border-border bg-card text-foreground text-sm flex items-center gap-1.5 hover:bg-muted"
 style compact_btn = "h-8 flex-1 px-2.5 rounded-lg border border-border bg-card text-foreground text-xs flex items-center justify-center gap-1.5 hover:bg-muted"
+style link_btn = "h-7 w-auto px-2 rounded-md border-0 bg-transparent text-primary text-xs font-medium flex items-center gap-1 hover:bg-primary/10"
+style clear_btn = "h-6 w-6 rounded-md border-0 bg-transparent text-muted-foreground flex items-center justify-center hover:text-foreground hover:bg-muted"
 style card_box = "p-4 rounded-xl border border-border bg-card gap-3"
 style card_box_selected = "p-4 rounded-xl border border-primary bg-card gap-3"
+style hero_banner = "p-5 rounded-xl border border-primary/25 bg-primary/10 items-center justify-between gap-4"
+style metric_tile = "flex-1 p-3.5 rounded-xl border border-border bg-muted gap-1"
+style activity_strip = "p-2.5 rounded-lg border border-primary/25 bg-primary/10 items-center justify-between gap-2"
 style spec_table = "rounded-lg border border-border bg-background"
 style spec_row = "px-4 py-2.5 border-b border-border items-center justify-between gap-4"
 style spec_row_last = "px-4 py-2.5 items-center justify-between gap-4"
-style top_bar = "px-6 py-3.5 border-b border-border items-center justify-between gap-3 shrink-0"
+style top_bar = "px-6 py-3.5 border-b border-border items-center justify-between gap-2 shrink-0"
 style section_bar = "px-6 py-4 border-b border-border items-center justify-between gap-3 shrink-0"
 style scroll_body = "flex-1 w-full"
-style body_stack = "p-6 gap-3"
-style detail_stack = "p-6 gap-4"
+style body_stack = "p-6 gap-4"
 style pill_primary = "px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-medium"
 style pill_muted = "px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground text-xs"
 style pill_ok = "px-2.5 py-0.5 rounded-full bg-success/15 text-success text-xs font-medium"
@@ -35,10 +42,12 @@ style callout_err = "p-3.5 rounded-lg border border-destructive/30 bg-destructiv
 style callout_info = "p-3.5 rounded-lg border border-border bg-muted items-center gap-2.5"
 style icon_tile_primary = "w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"
 style icon_tile_muted = "w-11 h-11 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0"
+style icon_tile_hero = "w-16 h-16 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center shrink-0"
 style caption_text = "text-xs text-muted-foreground"
 style section_title = "text-sm font-semibold text-foreground"
 style page_title = "text-lg font-bold text-foreground"
-style ok_text = "text-xs text-success"
+style hero_title = "text-xl font-bold text-foreground"
+style ok_text = "text-xs text-success font-medium"
 style warn_text = "text-xs text-warning"
 style err_text = "text-xs text-destructive"
 style value_text = "text-xs text-foreground font-medium"
@@ -58,12 +67,16 @@ fn session_badge(ready bool, state str) str {
 
 widget App {
     msg {
+        Tick,
         ReloadAll,
         TabDiscover,
         TabTasks,
         TabInstalled,
         ToggleDark,
         QueryChanged(str),
+        ClearSearch,
+        SetFilter(str),
+        ResetFilters,
         RunSearch,
         SelectPrev,
         SelectNext,
@@ -71,6 +84,7 @@ widget App {
         QuickInstall(str),
         OpenDetail,
         BackToDiscover,
+        ToggleTechDetails,
         RequestPlan,
         ConfirmInstall,
         CancelPlan,
@@ -78,7 +92,10 @@ widget App {
     }
 
     model {
+        var interval int = 500
+        var poll_ticks int = 0
         var dark_mode bool = false
+        var tech_details_open bool = true
         var active_tab str = "discover"
         var tab_label str = "发现"
         var session_ready bool = false
@@ -88,24 +105,48 @@ widget App {
         var service_base str = ""
         var host_platform str = ""
         var query str = ""
+        var active_filter str = "all"
         var query_rev int = 0
         var catalog_revision str = ""
         var catalog_error str = ""
         var entries List<CatalogEntry> = []
+        var visible_entries List<CatalogEntry> = []
         var inventory List<InventoryEntry> = []
         var tasks List<TaskEntry> = []
+        var tasks_count int = 0
+        var active_tasks_count int = 0
+        var installed_count int = 0
+        var tasks_count_label str = ""
+        var installed_count_label str = ""
+        var active_task_summary str = ""
+        var filter_all_label str = "全部 (0)"
+        var filter_installable_label str = "官方可装 (0)"
+        var filter_installed_label str = "已安装 (0)"
+        var filter_other_label str = "其他来源 (0)"
+        var has_featured bool = false
+        var featured_id str = ""
+        var featured_title str = ""
+        var featured_summary str = ""
+        var featured_version str = ""
+        var featured_provider str = ""
+        var featured_can_install bool = false
+        var featured_install_state str = ""
+        var featured_active_task_id str = ""
         var inventory_error str = ""
         var tasks_error str = ""
         var selected_id str = ""
         var detail_open bool = false
         var has_selected bool = false
         var selected_title str = ""
+        var selected_summary str = ""
         var selected_provider str = ""
         var selected_package_id str = ""
         var selected_scope str = ""
         var selected_version str = ""
         var selected_can_install bool = false
         var selected_action_note str = ""
+        var selected_install_state str = ""
+        var selected_active_task_id str = ""
         var has_plan bool = false
         var plan_id str = ""
         var plan_target_id str = ""
@@ -129,8 +170,50 @@ widget App {
     }
 
     on {
+        .Tick -> {
+            if .session_ready && .active_tasks_count > 0 {
+                .poll_ticks = .poll_ticks + 1
+                if .poll_ticks >= 2 {
+                    .poll_ticks = 0
+                    let v = store_poll().wait
+                    .entries = v.entries
+                    .visible_entries = v.visible_entries
+                    .inventory = v.inventory
+                    .tasks = v.tasks
+                    .tasks_count = v.tasks_count
+                    .active_tasks_count = v.active_tasks_count
+                    .installed_count = v.installed_count
+                    .tasks_count_label = v.tasks_count_label
+                    .installed_count_label = v.installed_count_label
+                    .active_task_summary = v.active_task_summary
+                    .filter_all_label = v.filter_all_label
+                    .filter_installable_label = v.filter_installable_label
+                    .filter_installed_label = v.filter_installed_label
+                    .filter_other_label = v.filter_other_label
+                    .has_featured = v.has_featured
+                    .featured_id = v.featured_id
+                    .featured_title = v.featured_title
+                    .featured_summary = v.featured_summary
+                    .featured_version = v.featured_version
+                    .featured_provider = v.featured_provider
+                    .featured_can_install = v.featured_can_install
+                    .featured_install_state = v.featured_install_state
+                    .featured_active_task_id = v.featured_active_task_id
+                    .selected_install_state = v.selected_install_state
+                    .selected_active_task_id = v.selected_active_task_id
+                    .inventory_error = v.inventory_error
+                    .tasks_error = v.tasks_error
+                    .status_message = v.status_message
+                }
+            } else {
+                .poll_ticks = 0
+            }
+        }
         .ToggleDark -> {
             .dark_mode = !.dark_mode
+        }
+        .ToggleTechDetails -> {
+            .tech_details_open = !.tech_details_open
         }
         .TabDiscover -> {
             .active_tab = "discover"
@@ -150,8 +233,28 @@ widget App {
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
+            .visible_entries = v.visible_entries
             .inventory = v.inventory
             .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
             .tasks_error = v.tasks_error
             .last_task_id = v.last_task_id
@@ -168,8 +271,20 @@ widget App {
             .session_error_message = v.session_error_message
             .service_base = v.service_base
             .host_platform = v.host_platform
+            .entries = v.entries
+            .visible_entries = v.visible_entries
             .inventory = v.inventory
             .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
             .inventory_error = v.inventory_error
             .tasks_error = v.tasks_error
             .last_task_id = v.last_task_id
@@ -183,22 +298,46 @@ widget App {
             .session_error_message = v.session_error_message
             .service_base = v.service_base
             .host_platform = v.host_platform
+            .active_filter = v.active_filter
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
+            .visible_entries = v.visible_entries
             .inventory = v.inventory
             .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
             .tasks_error = v.tasks_error
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_summary = v.selected_summary
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
             .plan_target_id = v.plan_target_id
@@ -228,10 +367,82 @@ widget App {
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
+            .visible_entries = v.visible_entries
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .has_plan = v.has_plan
             .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
+        }
+        .ClearSearch -> {
+            .query = ""
+            .query_rev = .query_rev + 1
+            let v = store_search("", .query_rev).wait
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
+            .status_message = v.status_message
+        }
+        .SetFilter(f) -> {
+            let v = store_filter(f).wait
+            .active_filter = v.active_filter
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+        }
+        .ResetFilters -> {
+            .query = ""
+            .query_rev = .query_rev + 1
+            let _ = store_search("", .query_rev).wait
+            let v = store_filter("all").wait
+            .active_filter = v.active_filter
+            .catalog_revision = v.catalog_revision
+            .catalog_error = v.catalog_error
+            .entries = v.entries
+            .visible_entries = v.visible_entries
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .status_message = v.status_message
         }
         .RunSearch -> {
@@ -246,6 +457,20 @@ widget App {
             .catalog_revision = v.catalog_revision
             .catalog_error = v.catalog_error
             .entries = v.entries
+            .visible_entries = v.visible_entries
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .has_plan = v.has_plan
@@ -255,7 +480,7 @@ widget App {
         .SelectPrev -> {
             var prev_id str = ""
             var found bool = false
-            for e in .entries {
+            for e in .visible_entries {
                 if !found {
                     if e.id == .selected_id && prev_id != "" {
                         .selected_id = prev_id
@@ -271,12 +496,15 @@ widget App {
             let v = store_select(.selected_id).wait
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_summary = v.selected_summary
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
@@ -285,7 +513,7 @@ widget App {
             var pick_next bool = false
             var first_id str = ""
             var next_id str = ""
-            for e in .entries {
+            for e in .visible_entries {
                 if first_id == "" {
                     first_id = e.id
                 }
@@ -304,12 +532,15 @@ widget App {
             let v = store_select(.selected_id).wait
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_summary = v.selected_summary
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
@@ -320,12 +551,15 @@ widget App {
             .detail_open = v.has_selected
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_summary = v.selected_summary
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
@@ -334,19 +568,42 @@ widget App {
             let v = store_quick_install(id).wait
             .host_platform = v.host_platform
             .entries = v.entries
+            .visible_entries = v.visible_entries
             .inventory = v.inventory
             .tasks = v.tasks
+            .tasks_count = v.tasks_count
+            .active_tasks_count = v.active_tasks_count
+            .installed_count = v.installed_count
+            .tasks_count_label = v.tasks_count_label
+            .installed_count_label = v.installed_count_label
+            .active_task_summary = v.active_task_summary
+            .filter_all_label = v.filter_all_label
+            .filter_installable_label = v.filter_installable_label
+            .filter_installed_label = v.filter_installed_label
+            .filter_other_label = v.filter_other_label
+            .has_featured = v.has_featured
+            .featured_id = v.featured_id
+            .featured_title = v.featured_title
+            .featured_summary = v.featured_summary
+            .featured_version = v.featured_version
+            .featured_provider = v.featured_provider
+            .featured_can_install = v.featured_can_install
+            .featured_install_state = v.featured_install_state
+            .featured_active_task_id = v.featured_active_task_id
             .inventory_error = v.inventory_error
             .tasks_error = v.tasks_error
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_summary = v.selected_summary
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_action_note = v.selected_action_note
+            .selected_install_state = v.selected_install_state
+            .selected_active_task_id = v.selected_active_task_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
             .plan_target_id = v.plan_target_id
@@ -367,7 +624,7 @@ widget App {
         .OpenDetail -> {
             var target_id str = .selected_id
             if target_id == "" {
-                for e in .entries {
+                for e in .visible_entries {
                     if target_id == "" {
                         target_id = e.id
                     }
@@ -379,12 +636,15 @@ widget App {
                 .detail_open = v.has_selected
                 .has_selected = v.has_selected
                 .selected_title = v.selected_title
+                .selected_summary = v.selected_summary
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
                 .selected_scope = v.selected_scope
                 .selected_version = v.selected_version
                 .selected_can_install = v.selected_can_install
                 .selected_action_note = v.selected_action_note
+                .selected_install_state = v.selected_install_state
+                .selected_active_task_id = v.selected_active_task_id
                 .has_plan = v.has_plan
                 .plan_can_confirm = v.plan_can_confirm
                 .status_message = v.status_message
@@ -424,8 +684,20 @@ widget App {
                 .has_plan = v.has_plan
                 .plan_can_confirm = v.plan_can_confirm
                 .last_task_id = v.last_task_id
+                .entries = v.entries
+                .visible_entries = v.visible_entries
                 .tasks = v.tasks
                 .inventory = v.inventory
+                .tasks_count = v.tasks_count
+                .active_tasks_count = v.active_tasks_count
+                .installed_count = v.installed_count
+                .tasks_count_label = v.tasks_count_label
+                .installed_count_label = v.installed_count_label
+                .active_task_summary = v.active_task_summary
+                .filter_all_label = v.filter_all_label
+                .filter_installable_label = v.filter_installable_label
+                .filter_installed_label = v.filter_installed_label
+                .filter_other_label = v.filter_other_label
                 .tasks_error = v.tasks_error
                 .inventory_error = v.inventory_error
                 .status_message = v.status_message
@@ -495,94 +767,142 @@ widget App {
                         }
                     }
 
-                    // Primary navigation
+                    // Primary navigation with live count badges
                     col {
                         style: "gap-1"
                         if .active_tab == "discover" {
                             button {
                                 onclick: .TabDiscover
                                 style: nav_btn_active
-                                icon (name: "compass", size: 15)
-                                text "发现" { style: "text-sm font-medium" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "compass", size: 15)
+                                    text "发现" { style: "text-sm font-medium" }
+                                }
                             }
                         } else {
                             button {
                                 onclick: .TabDiscover
                                 style: nav_btn_idle
-                                icon (name: "compass", size: 15)
-                                text "发现" { style: "text-sm" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "compass", size: 15)
+                                    text "发现" { style: "text-sm" }
+                                }
                             }
                         }
                         if .active_tab == "tasks" {
                             button {
                                 onclick: .TabTasks
                                 style: nav_btn_active
-                                icon (name: "list-checks", size: 15)
-                                text "任务" { style: "text-sm font-medium" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "list-checks", size: 15)
+                                    text "任务" { style: "text-sm font-medium" }
+                                }
+                                if .tasks_count_label != "" {
+                                    text .tasks_count_label { style: pill_primary }
+                                }
                             }
                         } else {
                             button {
                                 onclick: .TabTasks
                                 style: nav_btn_idle
-                                icon (name: "list-checks", size: 15)
-                                text "任务" { style: "text-sm" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "list-checks", size: 15)
+                                    text "任务" { style: "text-sm" }
+                                }
+                                if .tasks_count_label != "" {
+                                    text .tasks_count_label { style: pill_muted }
+                                }
                             }
                         }
                         if .active_tab == "installed" {
                             button {
                                 onclick: .TabInstalled
                                 style: nav_btn_active
-                                icon (name: "hard-drive", size: 15)
-                                text "已安装" { style: "text-sm font-medium" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "hard-drive", size: 15)
+                                    text "已安装" { style: "text-sm font-medium" }
+                                }
+                                if .installed_count_label != "" {
+                                    text .installed_count_label { style: pill_primary }
+                                }
                             }
                         } else {
                             button {
                                 onclick: .TabInstalled
                                 style: nav_btn_idle
-                                icon (name: "hard-drive", size: 15)
-                                text "已安装" { style: "text-sm" }
+                                row {
+                                    style: "items-center gap-2.5"
+                                    icon (name: "hard-drive", size: 15)
+                                    text "已安装" { style: "text-sm" }
+                                }
+                                if .installed_count_label != "" {
+                                    text .installed_count_label { style: pill_muted }
+                                }
                             }
                         }
                     }
                 }
 
-                // Pinned bottom service status card
+                // Bottom pinned activity strip + service status card
                 col {
-                    style: "p-3 rounded-xl border border-border bg-card gap-2"
-                    row {
-                        style: "items-center gap-1.5"
-                        if .session_ready {
-                            icon (name: "check-circle", size: 13, style: "text-success shrink-0")
-                            text .session_badge_text { style: ok_text }
-                        } else {
-                            icon (name: "alert-triangle", size: 13, style: "text-warning shrink-0")
-                            text .session_badge_text { style: warn_text }
-                        }
-                    }
-                    if .catalog_revision != "" {
-                        text "目录修订: " + .catalog_revision { style: caption_text }
-                    }
-                    row {
-                        style: "items-center gap-1.5"
-                        button {
-                            onclick: .ReloadAll
-                            style: compact_btn
-                            icon (name: "refresh-cw", size: 12)
-                            text "刷新" { style: "text-xs" }
-                        }
-                        if .dark_mode {
-                            button {
-                                onclick: .ToggleDark
-                                style: compact_btn
-                                icon (name: "sun", size: 12)
-                                text "浅色" { style: "text-xs" }
+                    style: "gap-2"
+                    if .active_tasks_count > 0 && .active_task_summary != "" {
+                        row {
+                            style: activity_strip
+                            row {
+                                style: "items-center gap-1.5 flex-1"
+                                icon (name: "clock", size: 13, style: "text-primary shrink-0")
+                                text .active_task_summary { style: "text-xs text-foreground truncate" }
                             }
-                        } else {
+                            button "查看" {
+                                onclick: .TabTasks
+                                style: link_btn
+                            }
+                        }
+                    }
+
+                    col {
+                        style: "p-3 rounded-xl border border-border bg-card gap-2"
+                        row {
+                            style: "items-center gap-1.5"
+                            if .session_ready {
+                                icon (name: "check-circle", size: 13, style: "text-success shrink-0")
+                                text .session_badge_text { style: ok_text }
+                            } else {
+                                icon (name: "alert-triangle", size: 13, style: "text-warning shrink-0")
+                                text .session_badge_text { style: warn_text }
+                            }
+                        }
+                        if .host_platform != "" {
+                            text .host_platform { style: caption_text }
+                        }
+                        row {
+                            style: "items-center gap-1.5"
                             button {
-                                onclick: .ToggleDark
+                                onclick: .ReloadAll
                                 style: compact_btn
-                                icon (name: "moon", size: 12)
-                                text "深色" { style: "text-xs" }
+                                icon (name: "refresh-cw", size: 12)
+                                text "刷新" { style: "text-xs" }
+                            }
+                            if .dark_mode {
+                                button {
+                                    onclick: .ToggleDark
+                                    style: compact_btn
+                                    icon (name: "sun", size: 12)
+                                    text "浅色" { style: "text-xs" }
+                                }
+                            } else {
+                                button {
+                                    onclick: .ToggleDark
+                                    style: compact_btn
+                                    icon (name: "moon", size: 12)
+                                    text "深色" { style: "text-xs" }
+                                }
                             }
                         }
                     }
@@ -623,7 +943,7 @@ widget App {
                         scroll {
                             style: scroll_body
                             col {
-                                style: detail_stack
+                                style: body_stack
                                 col {
                                     style: card_box
                                     row {
@@ -735,7 +1055,7 @@ widget App {
                         }
                     }
 
-                    // Case B: Software Detail View (02-detail-light.jpg)
+                    // Case B: Rich Software Detail v2 (07-detail-rich-light.jpg)
                     if .detail_open && .has_selected && !.has_plan {
                         row {
                             style: top_bar
@@ -751,7 +1071,7 @@ widget App {
                         scroll {
                             style: scroll_body
                             col {
-                                style: detail_stack
+                                style: body_stack
 
                                 // Hero card
                                 col {
@@ -772,96 +1092,177 @@ widget App {
                                                 }
                                             }
                                             col {
-                                                style: "gap-1.5 flex-1"
-                                                text .selected_title { style: page_title }
+                                                style: "gap-1 flex-1"
+                                                text .selected_title { style: hero_title }
+                                                if .selected_summary != "" {
+                                                    text .selected_summary { style: caption_text }
+                                                }
                                                 row {
-                                                    style: "items-center gap-2"
+                                                    style: "items-center gap-2 pt-0.5"
                                                     if .selected_can_install {
+                                                        row {
+                                                            style: pill_ok
+                                                            icon (name: "shield-check", size: 12)
+                                                            text "官方签名 · Ed25519" { style: "text-xs" }
+                                                        }
                                                         text .selected_provider { style: pill_primary }
                                                     } else {
+                                                        text "外部源 · 只读" { style: pill_muted }
                                                         text .selected_provider { style: pill_muted }
                                                     }
-                                                    text "v" + .selected_version { style: pill_muted }
-                                                    text .selected_scope { style: pill_muted }
                                                 }
                                             }
                                         }
                                         row {
                                             style: "items-center gap-2 shrink-0"
-                                            if .selected_can_install {
+                                            if .selected_install_state == "installed" {
+                                                text "已安装" { style: pill_ok }
+                                            } else if .selected_install_state == "installing" {
+                                                text "安装中…" { style: pill_primary }
+                                                button "查看任务" {
+                                                    onclick: .TabTasks
+                                                    style: secondary_btn
+                                                }
+                                            } else if .selected_install_state == "verifying" {
+                                                text "待核实" { style: pill_warn }
+                                                button "查看任务" {
+                                                    onclick: .TabTasks
+                                                    style: secondary_btn
+                                                }
+                                            } else if .selected_install_state == "failed" && .selected_active_task_id != "" {
+                                                button {
+                                                    onclick: .RetryTask(.selected_active_task_id)
+                                                    style: secondary_btn
+                                                    icon (name: "rotate-cw", size: 13)
+                                                    text "重试预览" { style: "text-sm" }
+                                                }
+                                            } else if .selected_can_install {
+                                                button {
+                                                    onclick: .QuickInstall(.selected_id)
+                                                    style: primary_btn
+                                                    icon (name: "download", size: 14)
+                                                    text "安装" { style: "text-sm font-medium" }
+                                                }
                                                 button {
                                                     onclick: .RequestPlan
-                                                    style: primary_btn
+                                                    style: secondary_btn
                                                     icon (name: "shield-check", size: 14)
-                                                    text "预览安装" { style: "text-sm font-medium" }
+                                                    text "查看安装计划" { style: "text-sm" }
                                                 }
                                             }
-                                            button "返回" {
-                                                onclick: .BackToDiscover
-                                                style: secondary_btn
-                                            }
                                         }
                                     }
                                 }
 
-                                // Metadata grid card
+                                // 4-tile Key Metrics Info Strip
+                                row {
+                                    style: "items-stretch gap-3"
+                                    col {
+                                        style: metric_tile
+                                        text "目录版本" { style: caption_text }
+                                        text "v" + .selected_version { style: section_title }
+                                    }
+                                    col {
+                                        style: metric_tile
+                                        text "适配系统" { style: caption_text }
+                                        if .host_platform != "" {
+                                            text .host_platform { style: section_title }
+                                        } else {
+                                            text "当前系统" { style: section_title }
+                                        }
+                                    }
+                                    col {
+                                        style: metric_tile
+                                        text "安装范围" { style: caption_text }
+                                        text .selected_scope { style: section_title }
+                                    }
+                                    col {
+                                        style: metric_tile
+                                        text "安全与权限" { style: caption_text }
+                                        if .selected_can_install {
+                                            text "无需系统提权" { style: ok_text }
+                                        } else {
+                                            text "仅限查看" { style: warn_text }
+                                        }
+                                    }
+                                }
+
+                                // Collapsible Technical & Safety Details Card
                                 col {
                                     style: card_box
-                                    text "条目信息与操作边界" { style: section_title }
-                                    col {
-                                        style: spec_table
-                                        row {
-                                            style: spec_row
-                                            text "包 ID" { style: caption_text }
-                                            text .selected_package_id { style: value_text }
+                                    row {
+                                        style: "items-center justify-between gap-2"
+                                        text "技术与安全详情" { style: section_title }
+                                        if .tech_details_open {
+                                            button "收起" {
+                                                onclick: .ToggleTechDetails
+                                                style: link_btn
+                                            }
+                                        } else {
+                                            button "展开" {
+                                                onclick: .ToggleTechDetails
+                                                style: link_btn
+                                            }
                                         }
-                                        row {
-                                            style: spec_row
-                                            text "软件来源 (provider)" { style: caption_text }
-                                            text .selected_provider { style: value_text }
-                                        }
-                                        row {
-                                            style: spec_row
-                                            text "安装范围 (scope)" { style: caption_text }
-                                            text .selected_scope { style: value_text }
-                                        }
-                                        row {
-                                            style: spec_row
-                                            text "目录版本" { style: caption_text }
-                                            text .selected_version { style: value_text }
-                                        }
-                                        row {
-                                            style: spec_row_last
-                                            text "操作状态" { style: caption_text }
-                                            if .selected_can_install {
-                                                text .selected_action_note { style: ok_text }
-                                            } else {
-                                                text .selected_action_note { style: warn_text }
+                                    }
+                                    if .tech_details_open {
+                                        col {
+                                            style: spec_table
+                                            row {
+                                                style: spec_row
+                                                text "包 ID" { style: caption_text }
+                                                text .selected_package_id { style: value_text }
+                                            }
+                                            row {
+                                                style: spec_row
+                                                text "软件来源 (provider)" { style: caption_text }
+                                                text .selected_provider { style: value_text }
+                                            }
+                                            row {
+                                                style: spec_row
+                                                text "目录修订" { style: caption_text }
+                                                text .catalog_revision { style: value_text }
+                                            }
+                                            row {
+                                                style: spec_row_last
+                                                text "操作状态" { style: caption_text }
+                                                if .selected_can_install {
+                                                    text .selected_action_note { style: ok_text }
+                                                } else {
+                                                    text .selected_action_note { style: warn_text }
+                                                }
                                             }
                                         }
                                     }
                                 }
 
-                                // Info callout banner
+                                // Data-safety info callout
                                 row {
                                     style: callout_info
                                     icon (name: "info", size: 15, style: "text-muted-foreground shrink-0")
-                                    text "点击“预览安装”仅向受信任的 AutoMan 服务请求安装计划，在您核对路径与权限并显式确认前不会执行任何写入。" { style: caption_text }
+                                    text "用户文档与应用配置位于受管程序目录之外；遇到提权或计划过期时会自动切换为显式审核确认。" { style: caption_text }
                                 }
                             }
                         }
                     }
 
-                    // Case C: Discover List View (01-discover-light.jpg)
+                    // Case C: Discover Storefront v2 (06-discover-storefront-light.jpg)
                     if !.detail_open && !.has_plan {
                         row {
                             style: top_bar
                             row {
                                 style: "flex-1 h-9 px-3 rounded-lg border border-border bg-card items-center gap-2"
                                 icon (name: "search", size: 14, style: "text-muted-foreground shrink-0")
-                                input (placeholder: "搜索软件名称、ID 或用途（空查询列出全部）", value: .query, style: "flex-1 text-sm bg-transparent text-foreground border-0") {
+                                input (placeholder: "搜索软件名称、ID 或用途…", value: .query, style: "flex-1 text-sm bg-transparent text-foreground border-0") {
                                     oninput: .QueryChanged
                                     onkeydown.enter: .OpenDetail
+                                }
+                                if .query != "" {
+                                    button {
+                                        onclick: .ClearSearch
+                                        style: clear_btn
+                                        icon (name: "x", size: 13)
+                                    }
                                 }
                             }
                             button "搜索" {
@@ -882,20 +1283,122 @@ widget App {
                                 onclick: .OpenDetail
                                 style: secondary_btn
                             }
+                            if .host_platform != "" {
+                                text "当前系统 " + .host_platform + " · 自动适配" { style: pill_muted }
+                            }
                         }
 
                         scroll {
                             style: scroll_body
                             col {
                                 style: body_stack
+
+                                // Filter pills row with live counts
                                 row {
-                                    style: "items-center justify-between gap-2 pb-1"
-                                    text "发现软件" { style: page_title }
-                                    if .host_platform != "" {
-                                        text "当前系统 " + .host_platform + " · 自动匹配适配安装包" { style: caption_text }
+                                    style: "items-center gap-2"
+                                    if .active_filter == "all" {
+                                        button .filter_all_label {
+                                            onclick: .SetFilter("all")
+                                            style: filter_pill_active
+                                        }
                                     } else {
-                                        text "自动匹配当前系统安装包" { style: caption_text }
+                                        button .filter_all_label {
+                                            onclick: .SetFilter("all")
+                                            style: filter_pill_idle
+                                        }
                                     }
+                                    if .active_filter == "installable" {
+                                        button .filter_installable_label {
+                                            onclick: .SetFilter("installable")
+                                            style: filter_pill_active
+                                        }
+                                    } else {
+                                        button .filter_installable_label {
+                                            onclick: .SetFilter("installable")
+                                            style: filter_pill_idle
+                                        }
+                                    }
+                                    if .active_filter == "installed" {
+                                        button .filter_installed_label {
+                                            onclick: .SetFilter("installed")
+                                            style: filter_pill_active
+                                        }
+                                    } else {
+                                        button .filter_installed_label {
+                                            onclick: .SetFilter("installed")
+                                            style: filter_pill_idle
+                                        }
+                                    }
+                                    if .active_filter == "other" {
+                                        button .filter_other_label {
+                                            onclick: .SetFilter("other")
+                                            style: filter_pill_active
+                                        }
+                                    } else {
+                                        button .filter_other_label {
+                                            onclick: .SetFilter("other")
+                                            style: filter_pill_idle
+                                        }
+                                    }
+                                }
+
+                                // Featured Hero Spotlight Banner (shown on unfiltered home)
+                                if .has_featured && .query == "" && .active_filter == "all" {
+                                    row {
+                                        style: hero_banner
+                                        col {
+                                            style: "gap-2 flex-1"
+                                            if .featured_provider == "auto-pacs" {
+                                                text "官方精选 · Ed25519 已验签" { style: pill_primary }
+                                            } else {
+                                                text "目录精选" { style: pill_muted }
+                                            }
+                                            text .featured_title + " v" + .featured_version { style: hero_title }
+                                            text .featured_summary { style: caption_text }
+                                            row {
+                                                style: "items-center gap-2 pt-1"
+                                                if .featured_install_state == "installed" {
+                                                    text "已安装" { style: pill_ok }
+                                                } else if .featured_install_state == "installing" {
+                                                    text "安装中…" { style: pill_primary }
+                                                    button "查看任务" {
+                                                        onclick: .TabTasks
+                                                        style: secondary_btn
+                                                    }
+                                                } else if .featured_install_state == "verifying" {
+                                                    text "待核实" { style: pill_warn }
+                                                } else if .featured_install_state == "failed" && .featured_active_task_id != "" {
+                                                    button {
+                                                        onclick: .RetryTask(.featured_active_task_id)
+                                                        style: secondary_btn
+                                                        icon (name: "rotate-cw", size: 13)
+                                                        text "重试" { style: "text-sm" }
+                                                    }
+                                                } else if .featured_can_install {
+                                                    button {
+                                                        onclick: .QuickInstall(.featured_id)
+                                                        style: primary_btn
+                                                        icon (name: "download", size: 14)
+                                                        text "安装" { style: "text-sm font-medium" }
+                                                    }
+                                                }
+                                                button "详情" {
+                                                    onclick: .SelectItem(.featured_id)
+                                                    style: secondary_btn
+                                                }
+                                            }
+                                        }
+                                        col {
+                                            style: icon_tile_hero
+                                            icon (name: "compass", size: 28)
+                                        }
+                                    }
+                                }
+
+                                row {
+                                    style: "items-center justify-between gap-2"
+                                    text "发现软件" { style: page_title }
+                                    text "自动匹配当前系统安装包" { style: caption_text }
                                 }
 
                                 if .catalog_error != "" {
@@ -906,13 +1409,15 @@ widget App {
                                     }
                                 }
 
-                                for e in .entries {
-                                    col {
-                                        style: if e.id == .selected_id { card_box_selected } else { card_box }
-                                        row {
-                                            style: "items-center justify-between gap-4"
+                                // 2-Column Storefront App Grid
+                                grid {
+                                    cols: 2
+                                    gap: 3
+                                    for e in .visible_entries {
+                                        col {
+                                            style: if e.id == .selected_id { card_box_selected } else { card_box }
                                             row {
-                                                style: "items-center gap-3.5 flex-1"
+                                                style: "items-center gap-3"
                                                 if e.can_install {
                                                     col {
                                                         style: icon_tile_primary
@@ -929,66 +1434,71 @@ widget App {
                                                     row {
                                                         style: "items-center gap-2"
                                                         text e.title { style: section_title }
-                                                        text "v" + e.version { style: pill_muted }
                                                         if e.can_install {
-                                                            text e.provider { style: pill_primary }
+                                                            text "官方签名" { style: pill_ok }
                                                         } else {
-                                                            text e.provider { style: pill_muted }
+                                                            text "外部源 · 只读" { style: pill_muted }
                                                         }
                                                     }
                                                     text e.summary { style: caption_text }
-                                                    if e.can_install {
-                                                        text e.action_note { style: ok_text }
-                                                    } else {
-                                                        text e.action_note { style: warn_text }
-                                                    }
                                                 }
                                             }
                                             row {
-                                                style: "items-center gap-2 shrink-0"
-                                                if e.install_state == "installed" {
-                                                    text "已安装" { style: pill_ok }
-                                                } else if e.install_state == "installing" {
-                                                    text "安装中…" { style: pill_primary }
-                                                    button "查看任务" {
-                                                        onclick: .TabTasks
+                                                style: "items-center justify-between gap-2 pt-1"
+                                                text "v" + e.version { style: caption_text }
+                                                row {
+                                                    style: "items-center gap-2 shrink-0"
+                                                    if e.install_state == "installed" {
+                                                        text "已安装" { style: pill_ok }
+                                                    } else if e.install_state == "installing" {
+                                                        text "安装中…" { style: pill_primary }
+                                                        button "查看任务" {
+                                                            onclick: .TabTasks
+                                                            style: secondary_btn
+                                                        }
+                                                    } else if e.install_state == "verifying" {
+                                                        text "待核实" { style: pill_warn }
+                                                        button "查看任务" {
+                                                            onclick: .TabTasks
+                                                            style: secondary_btn
+                                                        }
+                                                    } else if e.install_state == "failed" && e.active_task_id != "" {
+                                                        button {
+                                                            onclick: .RetryTask(e.active_task_id)
+                                                            style: secondary_btn
+                                                            icon (name: "rotate-cw", size: 13)
+                                                            text "重试" { style: "text-sm" }
+                                                        }
+                                                    } else if e.can_install {
+                                                        button {
+                                                            onclick: .QuickInstall(e.id)
+                                                            style: primary_btn
+                                                            icon (name: "download", size: 14)
+                                                            text "安装" { style: "text-sm font-medium" }
+                                                        }
+                                                    }
+                                                    button "详情" {
+                                                        onclick: .SelectItem(e.id)
                                                         style: secondary_btn
                                                     }
-                                                } else if e.install_state == "verifying" {
-                                                    text "待核实" { style: pill_warn }
-                                                    button "查看任务" {
-                                                        onclick: .TabTasks
-                                                        style: secondary_btn
-                                                    }
-                                                } else if e.install_state == "failed" && e.active_task_id != "" {
-                                                    button {
-                                                        onclick: .RetryTask(e.active_task_id)
-                                                        style: secondary_btn
-                                                        icon (name: "rotate-cw", size: 13)
-                                                        text "重试" { style: "text-sm" }
-                                                    }
-                                                } else if e.can_install {
-                                                    button {
-                                                        onclick: .QuickInstall(e.id)
-                                                        style: primary_btn
-                                                        icon (name: "download", size: 14)
-                                                        text "安装" { style: "text-sm font-medium" }
-                                                    }
-                                                }
-                                                button "详情" {
-                                                    onclick: .SelectItem(e.id)
-                                                    style: secondary_btn
                                                 }
                                             }
                                         }
                                     }
                                 }
 
-                                if .session_ready && .catalog_error == "" && .entries.len() == 0 {
+                                if .session_ready && .catalog_error == "" && .visible_entries.len() == 0 {
                                     row {
                                         style: callout_info
-                                        icon (name: "search", size: 15, style: "text-muted-foreground shrink-0")
-                                        text "未找到匹配的软件条目" { style: caption_text }
+                                        row {
+                                            style: "items-center gap-2 flex-1"
+                                            icon (name: "search", size: 15, style: "text-muted-foreground shrink-0")
+                                            text "未找到匹配的软件条目" { style: caption_text }
+                                        }
+                                        button "清空筛选" {
+                                            onclick: .ResetFilters
+                                            style: secondary_btn
+                                        }
                                     }
                                 }
                             }

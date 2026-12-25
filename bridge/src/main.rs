@@ -135,6 +135,7 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
         ("GET", "/api/store/session") => (200, client.check_session()),
         ("GET", "/api/store/view") => (200, client.view()),
         ("GET", "/api/store/reload") => (200, client.reload_all()),
+        ("GET", "/api/store/poll") => (200, client.poll_status()),
         ("GET", "/api/store/catalog") => {
             let q = params.get("q").map(String::as_str).unwrap_or("");
             let rev = params.get("rev").and_then(|s| s.parse::<u64>().ok());
@@ -155,6 +156,10 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
         ("POST", "/api/store/select") => {
             let id = parsed_body.get_str("id").unwrap_or("");
             (200, client.select_item(id))
+        }
+        ("POST", "/api/store/filter") => {
+            let filter = parsed_body.get_str("filter").unwrap_or("all");
+            (200, client.set_filter(filter))
         }
         ("POST", "/api/store/cancel-plan") => (200, client.cancel_plan()),
         ("POST", "/api/store/plan") => {

@@ -7,7 +7,7 @@ created_at: 2026-12-25
 updated_at: 2026-12-25
 plan_revision: 1
 depends_on: [PLAN-001]
-current_step: 1
+current_step: 4
 total_steps: 5
 supersedes_spec_components: []
 new_spec_components: []
@@ -50,11 +50,19 @@ touched_goals: []
 ## 5. 执行步骤
 
 - [x] T-01 沉淀 Nano Banana 3 v2 设计稿（`06`/`07`）、更新产品设计与路线图并创建 `PLAN-002`。
-- [ ] T-02 扩展 `bridge/src/client.rs` 与 `bridge/src/main.rs`（筛选、计数、Spotlight、`poll_status`、`selected_*`）及 3 项新增单测。
-- [ ] T-03 对齐 `src/back/api.at` 契约并重构 `src/front/app.at`（发现页 2.0 网格、侧边栏计数/活跃条、自动轮询、详情页 2.0）。
-- [ ] T-04 运行离线构建、单测、Windows x64 `cargo check`、`audit_autoui.py`、`first_install.py` 与 Slice A 真窗烟测，记录实测耗时。
-- [ ] T-05 本地提交并推送至 `origin/main`（Windows x64 视觉复核留待与 PLAN-001 `W-01`..`W-03` 一并执行）。
+- [x] T-02 扩展 `bridge/src/client.rs` 与 `bridge/src/main.rs`（筛选、计数、Spotlight、`poll_status`、`selected_*`）及 3 项新增单测。
+- [x] T-03 对齐 `src/back/api.at` 契约并重构 `src/front/app.at`（发现页 2.0 网格、侧边栏计数/活跃条、自动轮询、详情页 2.0）。
+- [x] T-04 运行离线构建、单测、Windows x64 `cargo check`、`audit_autoui.py`、`first_install.py` 与 Slice A 真窗烟测，记录实测耗时。
+- [ ] T-05 推送至 `origin/main` 后，待 Windows x64 环境与 PLAN-001 `W-01`..`W-03` 一并完成最终视觉与真装复核。
 
 ## 6. 复审与验证记录
 
-- 2026-12-25 · T-01 已完成设计文档、v2 设计稿与 `PLAN-002` 建档。
+- 2026-12-25 · T-01 已完成设计文档、v2 设计稿与 `PLAN-002` 建档（`f4f9d50`）。
+- 2026-12-25 · T-02..T-04 Spark Linux/ARM64 验证全部通过（零警告、零凭据泄露、全部执行用例 `<= 10.000s`）：
+  - `cargo build --offline`：`0.41s`（0 警告）
+  - `cargo test --offline`：**16/16 PASS**（compile `0.52s` / test `0.12s`，含筛选/计数/Spotlight、`poll_status` 状态推进、`selected_*` 同步 3 项新增单测）
+  - `cargo check --offline --target x86_64-pc-windows-gnu`：`0.21s`（0 警告）
+  - `audit_autoui.py`：**PASS**（`dep themes 1/1`、`40 (0 param, 0 dead)`、`zombie_dark_ifs 0`、`*_class 0`、`within-file repeated: 0`）
+  - `first_install.py --mode fixture`：**PASS 6/6**（`V-01` `0.512s`、`V-02` `0.757s`、`V-03` `0.512s`、`V-05` `0.505s`、`V-06-control` `0.504s`、`V-01-window-smoke` `6.129s`）
+  - `first_install.py --mode integration --allow-linux-v06-defer`：**`V-01-integration` PASS**（`2.803s`，真实宿主端口 `48133`，0 次命中 `17851`，0 凭据泄露；`V-04/V-05/V-06` 在 Linux aarch64 为 `NOT_RUN`）
+  - Slice A 真窗交互烟测：**PASS**（`SA_1` `4.519s`：`ReloadAll=Ok`、`SetFilter=Ok`、`ResetFilters=Ok`、`QuickInstall=Ok`；`SA_2` `4.714s`：`OpenDetail=Ok`、`ToggleTechDetails=Ok`、`TabTasks=Ok`、`TabInstalled=Ok`；`SA_DARK` `2.706s`：`TabInstalled=Ok`、`ToggleDark=Ok`；全部 `errors=[]`）

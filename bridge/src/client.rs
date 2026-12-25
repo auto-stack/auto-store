@@ -455,6 +455,7 @@ struct InnerState {
     service_base: String,
     service_port: Option<u16>,
     query: String,
+    active_filter: String,
     latest_query_rev: u64,
     applied_query_rev: u64,
     catalog_revision: String,
@@ -819,6 +820,7 @@ impl StoreClient {
     pub fn new(config: Config) -> Self {
         let mut inner = InnerState::default();
         inner.session_state = "unchecked".into();
+        inner.active_filter = "all".into();
         inner.status_message = "正在核对安装服务".into();
         Self {
             config,
@@ -1669,6 +1671,27 @@ impl StoreClient {
         sub_res
     }
 
+    pub fn set_filter(&self, filter: &str) -> Value {
+        let normalized = match filter.trim() {
+            "installable" | "installed" | "other" => filter.trim().to_string(),
+            _ => "all".to_string(),
+        };
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.active_filter = normalized;
+        }
+        self.view()
+    }
+
+    pub fn poll_status(&self) -> Value {
+        let ready = self.inner.lock().unwrap().session_ready;
+        if ready {
+            let _ = self.refresh_inventory();
+            let _ = self.refresh_tasks();
+        }
+        self.view()
+    }
+
     pub fn reload_all(&self) -> Value {
         let _ = self.check_session();
         let ready = self.inner.lock().unwrap().session_ready;
@@ -1710,7 +1733,7 @@ impl StoreClient {
         out.insert("upstream_submit_calls", Value::Int(st.upstream_submit_calls as i64));
         out.insert("upstream_retry_calls", Value::Int(st.upstream_retry_calls as i64));
 
-        let enriched_entries: Vec<Value> = st
+        let all_entries: Vec<CatalogEntryView> = st
             .entries
             .iter()
             .map(|e| {
@@ -1759,10 +1782,140 @@ impl StoreClient {
                 } else {
                     view.install_state = "unavailable".into();
                 }
-                view.to_value()
+                view
             })
             .collect();
-        out.insert("entries", Value::Array(enriched_entries));
+
+        let active_filter = match st.active_filter.as_str() {
+            "installable" | "installed" | "other" => st.active_filter.as_str(),
+            _ => "all",
+        };
+        let count_all = all_entries.len();
+        let count_installable = all_entries
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.install_state.as_str(),
+                    "available" | "installing" | "verifying" | "failed"
+                )
+            })
+            .count();
+        let count_installed = all_entries
+            .iter()
+            .filter(|e| e.install_state == "installed")
+            .count();
+        let count_other = all_entries
+            .iter()
+            .filter(|e| e.install_state == "unavailable")
+            .count();
+        let visible_entries: Vec<Value> = all_entries
+            .iter()
+            .filter(|e| match active_filter {
+                "installable" => matches!(
+                    e.install_state.as_str(),
+                    "available" | "installing" | "verifying" | "failed"
+                ),
+                "installed" => e.install_state == "installed",
+                "other" => e.install_state == "unavailable",
+                _ => true,
+            })
+            .map(CatalogEntryView::to_value)
+            .collect();
+
+        let active_tasks: Vec<&TaskView> = st
+            .tasks
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.state.as_str(),
+                    "queued" | "preparing" | "running" | "reconciling"
+                )
+            })
+            .collect();
+        let tasks_count = st.tasks.len() as i64;
+        let active_tasks_count = active_tasks.len() as i64;
+        let installed_count = st.inventory.len() as i64;
+        let tasks_count_label = if tasks_count > 0 {
+            tasks_count.to_string()
+        } else {
+            String::new()
+        };
+        let installed_count_label = if installed_count > 0 {
+            installed_count.to_string()
+        } else {
+            String::new()
+        };
+        let active_task_summary = if active_tasks_count == 1 {
+            format!("正在安装 {}…", active_tasks[0].id)
+        } else if active_tasks_count > 1 {
+            format!("正在执行 {active_tasks_count} 项任务…")
+        } else {
+            String::new()
+        };
+
+        let featured = all_entries
+            .iter()
+            .find(|e| e.provider == "auto-pacs")
+            .or_else(|| all_entries.first());
+
+        out.insert("active_filter", Value::Str(active_filter.to_string()));
+        out.insert(
+            "entries",
+            Value::Array(all_entries.iter().map(CatalogEntryView::to_value).collect()),
+        );
+        out.insert("visible_entries", Value::Array(visible_entries));
+        out.insert("tasks_count", Value::Int(tasks_count));
+        out.insert("active_tasks_count", Value::Int(active_tasks_count));
+        out.insert("installed_count", Value::Int(installed_count));
+        out.insert("tasks_count_label", Value::Str(tasks_count_label));
+        out.insert("installed_count_label", Value::Str(installed_count_label));
+        out.insert("active_task_summary", Value::Str(active_task_summary));
+        out.insert("filter_all_label", Value::Str(format!("全部 ({count_all})")));
+        out.insert(
+            "filter_installable_label",
+            Value::Str(format!("官方可装 ({count_installable})")),
+        );
+        out.insert(
+            "filter_installed_label",
+            Value::Str(format!("已安装 ({count_installed})")),
+        );
+        out.insert(
+            "filter_other_label",
+            Value::Str(format!("其他来源 ({count_other})")),
+        );
+        out.insert("has_featured", Value::Bool(featured.is_some()));
+        out.insert(
+            "featured_id",
+            Value::Str(featured.map(|e| e.id.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_title",
+            Value::Str(featured.map(|e| e.title.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_summary",
+            Value::Str(featured.map(|e| e.summary.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_version",
+            Value::Str(featured.map(|e| e.version.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_provider",
+            Value::Str(featured.map(|e| e.provider.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_can_install",
+            Value::Bool(featured.map(|e| e.can_install).unwrap_or(false)),
+        );
+        out.insert(
+            "featured_install_state",
+            Value::Str(featured.map(|e| e.install_state.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_active_task_id",
+            Value::Str(featured.map(|e| e.active_task_id.clone()).unwrap_or_default()),
+        );
         out.insert(
             "inventory",
             Value::Array(st.inventory.iter().map(InventoryEntryView::to_value).collect()),
@@ -1772,8 +1925,7 @@ impl StoreClient {
             Value::Array(st.tasks.iter().map(TaskView::to_value).collect()),
         );
 
-        let selected = st
-            .entries
+        let selected = all_entries
             .iter()
             .find(|e| e.id == st.selected_id)
             .cloned();
@@ -1784,6 +1936,10 @@ impl StoreClient {
         out.insert(
             "selected_title",
             Value::Str(selected.as_ref().map(|e| e.title.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_summary",
+            Value::Str(selected.as_ref().map(|e| e.summary.clone()).unwrap_or_default()),
         );
         out.insert(
             "selected_provider",
@@ -1808,6 +1964,14 @@ impl StoreClient {
         out.insert(
             "selected_action_note",
             Value::Str(selected.as_ref().map(|e| e.action_note.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_install_state",
+            Value::Str(selected.as_ref().map(|e| e.install_state.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_active_task_id",
+            Value::Str(selected.as_ref().map(|e| e.active_task_id.clone()).unwrap_or_default()),
         );
 
         let plan = st.active_plan.clone().map(|mut p| {
@@ -2252,6 +2416,140 @@ mod tests {
         let view = client.view();
         assert_eq!(view.get_i64("upstream_plan_calls"), Some(0));
         assert_eq!(view.get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn filter_and_counts_and_featured_spotlight_work() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"cpp","title":"C++","summary":"Tool","mapping":{"provider":"winget","package_id":"Vendor.Cpp","scope":"user","version":"0.2"},"actions":["install"],"availability":"supported"},{"id":"auto-scape","title":"AutoScape","summary":"Browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"0.1.0"},"actions":["install"],"availability":"supported"},{"id":"auto-edit","title":"AutoEdit","summary":"Editor","mapping":{"provider":"auto-pacs","package_id":"auto-edit","scope":"user","version":"0.5.1"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"0.1.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let v = client.reload_all();
+        assert_eq!(v.get_str("featured_id"), Some("auto-scape"));
+        assert_eq!(v.get_str("filter_all_label"), Some("全部 (3)"));
+        assert_eq!(v.get_str("filter_installable_label"), Some("官方可装 (1)"));
+        assert_eq!(v.get_str("filter_installed_label"), Some("已安装 (1)"));
+        assert_eq!(v.get_str("filter_other_label"), Some("其他来源 (1)"));
+        assert_eq!(v.get_str("installed_count_label"), Some("1"));
+        assert_eq!(v.get_array("entries").unwrap().len(), 3);
+        assert_eq!(v.get_array("visible_entries").unwrap().len(), 3);
+
+        let v_inst = client.set_filter("installable");
+        assert_eq!(v_inst.get_array("visible_entries").unwrap().len(), 1);
+        assert_eq!(v_inst.get_array("visible_entries").unwrap()[0].get_str("id"), Some("auto-edit"));
+        assert_eq!(v_inst.get_array("entries").unwrap().len(), 3);
+
+        let v_done = client.set_filter("installed");
+        assert_eq!(v_done.get_array("visible_entries").unwrap()[0].get_str("id"), Some("auto-scape"));
+
+        let v_other = client.set_filter("other");
+        assert_eq!(v_other.get_array("visible_entries").unwrap()[0].get_str("id"), Some("cpp"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn poll_status_tracks_inflight_task_to_installed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..8 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"auto-edit","title":"AutoEdit","summary":"Editor","mapping":{"provider":"auto-pacs","package_id":"auto-edit","scope":"user","version":"0.5.1"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[]}"#.to_string(),
+                    3 => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                    4 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-2","entries":[]}"#.to_string(),
+                    5 => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[{"task_id":"t-1","plan_id":"p-1","id":"auto-edit","op":"install","state":"running","target":{"provider":"auto-pacs","package_id":"auto-edit","scope":"user","source":"stable"},"after":null,"failure":null,"recovered":false}]}"#.to_string(),
+                    6 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-3","entries":[{"provider":"auto-pacs","package_id":"auto-edit","source":"stable","scope":"user","version":"0.5.1","ownership":"managed","install_path":"/tmp/auto-edit"}]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[{"task_id":"t-1","plan_id":"p-1","id":"auto-edit","op":"install","state":"succeeded","target":{"provider":"auto-pacs","package_id":"auto-edit","scope":"user","source":"stable"},"after":{"version":"0.5.1","install_path":"/tmp/auto-edit"},"failure":null,"recovered":false}]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let v0 = client.reload_all();
+        assert_eq!(v0.get_i64("active_tasks_count"), Some(0));
+
+        let v1 = client.poll_status();
+        assert_eq!(v1.get_i64("active_tasks_count"), Some(1));
+        assert_eq!(v1.get_str("active_task_summary"), Some("正在安装 auto-edit…"));
+        assert_eq!(v1.get_array("entries").unwrap()[0].get_str("install_state"), Some("installing"));
+
+        let v2 = client.poll_status();
+        assert_eq!(v2.get_i64("active_tasks_count"), Some(0));
+        assert_eq!(v2.get_str("active_task_summary"), Some(""));
+        assert_eq!(v2.get_array("entries").unwrap()[0].get_str("install_state"), Some("installed"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn selected_summary_and_install_state_sync_on_select() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"winget","query":"","entries":[{"id":"auto-scape","title":"AutoScape","summary":"Fast Auto browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"0.1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"0.1.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let _ = client.reload_all();
+        let v = client.select_item("auto-scape");
+        assert_eq!(v.get_str("selected_summary"), Some("Fast Auto browser"));
+        assert_eq!(v.get_str("selected_install_state"), Some("installed"));
+        assert_eq!(v.get_str("selected_active_task_id"), Some(""));
         handle.join().unwrap();
     }
 }
