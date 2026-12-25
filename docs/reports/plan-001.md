@@ -1,7 +1,7 @@
 # PLAN-001 交付报告（Spark Linux/ARM64 首期客户端范围）
 
 - **计划**：[PLAN-001 · Auto Store 独立窗口与首次图形安装](../plans/001-store-first-install.md)（r1，`status: executing`，**4/8**，Windows x64 验收待补齐，未归档）
-- **复审**：[docs/reviews/plan-001.md](../reviews/plan-001.md)（`review_scope: internal` **pass**，绑定实现提交 `5c7e5ac1c7e174c156943b32cdc15960c2d7225b2e3edf81528d6cbfcf0cf81`）
+- **复审**：[docs/reviews/plan-001.md](../reviews/plan-001.md)（`review_scope: internal` **pass**，绑定实现提交 `5c7e5ac1c7e174c1569436a96c221215706b3e6a`）
 - **规范**：[docs/specs/first-install.md](../specs/first-install.md)（SD-01 / SD-02 候选）
 - **日期 / 主机**：2026-12-25 · Spark（Linux 11 aarch64）
 

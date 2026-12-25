@@ -8,7 +8,7 @@
 
 1. **启动与进程隔离**：`auto run -r av` 在当前受检 AV 车道不支持从 `.at` 前端或 `api: "rust"` 后端向 `GET` 请求添加自定义 `Authorization: Bearer` 头。Auto Store 采用原生 `AUTO_UI_BACK_TOPOLOGY=service` 拓扑连接本仓零外部依赖的回环桥 `auto-store-bridge`。可信启动方仅向桥进程注入 `AUTO_STORE_SERVICE_URL`（必须为 `http://127.0.0.1:<1..65535>`，禁止缺省回退至与 AutoCharts 冲突的 `17851`）与 `AUTO_STORE_SESSION_CRED`；UI 进程不持有会话凭据。裸启动（无 `service` 拓扑）时，`src/back/api.at` 失败关闭并返回 `missing_config`。
 2. **鉴权与编码**：桥进程先以无凭据 `GET /api/health` 核对 `interface == "auto.install/1"`、`schema_version == 1`、`status == "ok"`。受保护 `GET` 统一使用 `Authorization: Bearer <cred>` 请求头与 `interface_version=auto.install%2F1`，查询词按 UTF-8 百分号编码（`+` → `%2B`，空格 → `%20`），绝不将凭据写入 URL、日志或 UI 响应 JSON。`POST` 请求在 JSON 正文中携带 `interface_version` 与 `cred`。
-3. **服务状态与零写保护**：桥将连接状态分为 `ready`、`missing_config`、`invalid_url`、`missing_cred`、`service_unreachable`、`protocol_mismatch`。非 `ready` 或只读拒绝（`403`）路径禁止产生安装写入。
+3. **服务状态与零写保护**：桥将连接状态分为 `ready`、`missing_config`、`invalid_url`、`missing_cred`、`invalid_cred`、`service_unreachable`、`protocol_mismatch`。非 `ready` 或只读拒绝（`403`）路径禁止产生安装写入。
 4. **检索与迟到响应隔离**：目录请求使用单调递增 `rev`。响应返回时若 `rev < latest_query_rev`，标记 `stale: true`，不覆盖当前目录条目或 `catalog_revision`。空结果与目录错误分开展示；目录失败不影响查看本机任务与已安装清单。
 5. **按条目判定**：每项条目以自身的 `mapping.provider`、`mapping.package_id`、`mapping.scope`、`mapping.version`、`availability`、`installed.ownership`、`actions` 和 `reason` 判定，不盲信顶层 `provider`。首期仅对 `mapping.provider == "auto-pacs"`、`mapping.scope == "user"` 且 `actions` 含 `"install"` 的条目开放“预览安装”；系统预装项、外部管理项、平台不支持项与其他来源项均只读并显示原因。进入详情或返回列表不发送写请求。
 6. **预览与确认门禁**：`POST /api/plan` 固定传 `op="install"`、`scope="user"`。确认页展示目标产品、版本、来源、安装路径、下载大小（缺失/空时明确显示“未知”）与权限要求。切换选中目标或目录修订变更立即作废旧确认；`requires_elevation == true` 或 `now_ms >= expires_at_ms` 时禁止确认提交（零 `/api/submit` 调用），须重新预览。
