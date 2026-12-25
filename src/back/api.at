@@ -83,8 +83,11 @@ pub type StoreView {
     plan_target_id str
     plan_title str
     plan_provider str
+    plan_source str
+    plan_catalog_revision str
     plan_version str
     plan_install_path str
+    plan_download_bytes int
     plan_size_label str
     plan_requires_elevation bool
     plan_expired bool
@@ -125,8 +128,11 @@ fn missing_view(msg str) StoreView {
         plan_target_id: "",
         plan_title: "",
         plan_provider: "",
+        plan_source: "",
+        plan_catalog_revision: "",
         plan_version: "",
         plan_install_path: "",
+        plan_download_bytes: -1,
         plan_size_label: "",
         plan_requires_elevation: false,
         plan_expired: false,

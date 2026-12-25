@@ -991,6 +991,8 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                     auto_bin, tool_bin, u_ok, "3:clickmsg:0:ReloadAll,65:close", art_dir, "int-v01-win", hold_ms=6000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
+                events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}
+                assert events.get("ReloadAll") == "Ok", events
                 assert owner not in out and readonly not in out
                 log_txt = log_path.read_text(encoding="utf-8", errors="replace")
                 assert owner not in log_txt and readonly not in log_txt
@@ -1042,6 +1044,8 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                     auto_bin, tool_bin, u2, "3:clickmsg:0:TabTasks,65:close", art_dir, "int-v04-reopen", hold_ms=6000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
+                events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}
+                assert events.get("TabTasks") == "Ok", events
                 assert owner not in out
 
                 # CLI cross-check against exact same AUTO_INSTALL_STATE_DIR.
@@ -1118,10 +1122,15 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                     b, u = start_bridge(bridge_bin, f"http://127.0.0.1:{port}", owner)
                     cli_plan = run_auto_cli(auto_bin, state, localappdata, ["install", "plan", "--op", "install", "--id", "auto-scape"])
                     _, v = http_json(u, "POST", "/api/store/plan", {"id": "auto-scape"})
-                    assert v["ok"] is True and v["plan_version"] == cli_plan["target_version"]
+                    assert v["ok"] is True, v
+                    assert v["plan_version"] == cli_plan["target_version"]
+                    assert v["plan_provider"] == cli_plan["target"]["provider"]
+                    assert v["plan_source"] == cli_plan["target"].get("source", "")
+                    assert v["plan_download_bytes"] == (cli_plan["estimated_download_bytes"] if cli_plan.get("estimated_download_bytes") is not None else -1)
                     assert v["plan_install_path"] == cli_plan.get("install_path", "")
+                    assert v["plan_catalog_revision"] == cli_plan["catalog_revision"]
                     assert v["upstream_submit_calls"] == 0
-                    return f"live official auto-scape preview matches CLI ({v['plan_version']})"
+                    return f"live official auto-scape preview matches CLI ({v['plan_version']}, rev={v['plan_catalog_revision']})"
                 finally:
                     stop_proc(b)
                     stop_proc(host)

@@ -444,6 +444,7 @@ struct InnerState {
     entries: Vec<CatalogEntryView>,
     selected_id: String,
     active_plan: Option<PlanView>,
+    plan_epoch: u64,
     last_task_id: String,
     inventory_state_token: String,
     inventory_error: String,
@@ -825,18 +826,27 @@ impl StoreClient {
             }
         };
 
-        if cred.trim().is_empty() {
-            let msg = "未注入会话凭据（AUTO_STORE_SESSION_CRED）";
+        if cred.trim().is_empty() || cred.contains('\r') || cred.contains('\n') {
+            let msg = if cred.trim().is_empty() {
+                "未注入会话凭据（AUTO_STORE_SESSION_CRED）"
+            } else {
+                "会话凭据格式非法（禁止包含换行符）"
+            };
+            let code = if cred.trim().is_empty() {
+                "missing_cred"
+            } else {
+                "invalid_cred"
+            };
             let mut st = self.inner.lock().unwrap();
             st.session_ready = false;
-            st.session_state = "missing_cred".into();
-            st.session_error_code = "missing_cred".into();
+            st.session_state = code.into();
+            st.session_error_code = code.into();
             st.session_error_message = msg.into();
             st.service_base = base.clone();
             st.service_port = Some(port);
             st.status_message = msg.into();
-            let mut out = err_response(0, "missing_cred", msg);
-            out.insert("state", Value::Str("missing_cred".into()));
+            let mut out = err_response(0, code, msg);
+            out.insert("state", Value::Str(code.into()));
             out.insert("base_url", Value::Str(base));
             out.insert("interface", Value::Str(String::new()));
             out.insert("schema_version", Value::Int(0));
@@ -949,10 +959,10 @@ impl StoreClient {
         let rev = {
             let mut st = self.inner.lock().unwrap();
             let next_rev = explicit_rev.unwrap_or(st.latest_query_rev + 1);
-            if next_rev > st.latest_query_rev {
+            if next_rev >= st.latest_query_rev {
                 st.latest_query_rev = next_rev;
+                st.query = query.to_string();
             }
-            st.query = query.to_string();
             next_rev
         };
 
@@ -964,13 +974,14 @@ impl StoreClient {
             Err(e) => {
                 let msg = redact(&format!("目录请求失败：{e}"), &cred);
                 let mut st = self.inner.lock().unwrap();
-                if rev >= st.applied_query_rev {
+                let stale = rev < st.latest_query_rev;
+                if !stale {
                     st.catalog_error = msg.clone();
                     st.status_message = msg.clone();
                 }
                 let mut out = err_response(0, "read_failed", &msg);
                 out.insert("rev", Value::Int(rev as i64));
-                out.insert("stale", Value::Bool(rev < st.latest_query_rev));
+                out.insert("stale", Value::Bool(stale));
                 return out;
             }
         };
@@ -1021,12 +1032,13 @@ impl StoreClient {
             if rev < st.latest_query_rev {
                 true
             } else {
-                // Catalog revision change invalidates any active confirmation.
+                // Catalog revision change invalidates any active confirmation and bumps plan_epoch.
                 if !st.catalog_revision.is_empty()
                     && !catalog_revision.is_empty()
                     && st.catalog_revision != catalog_revision
                 {
                     st.active_plan = None;
+                    st.plan_epoch += 1;
                     st.status_message = "目录已变更，旧确认已失效，请重新预览".into();
                 }
                 st.applied_query_rev = rev;
@@ -1039,6 +1051,7 @@ impl StoreClient {
                 {
                     st.selected_id.clear();
                     st.active_plan = None;
+                    st.plan_epoch += 1;
                 }
                 false
             }
@@ -1231,8 +1244,9 @@ impl StoreClient {
         let mut st = self.inner.lock().unwrap();
         if st.selected_id != id {
             st.selected_id = id.to_string();
-            // Switching target strictly invalidates any prior plan preview.
+            // Switching target strictly invalidates any prior or in-flight plan preview.
             st.active_plan = None;
+            st.plan_epoch += 1;
             st.status_message = if id.is_empty() {
                 "已返回发现列表".into()
             } else {
@@ -1245,8 +1259,33 @@ impl StoreClient {
     pub fn cancel_plan(&self) -> Value {
         let mut st = self.inner.lock().unwrap();
         st.active_plan = None;
+        st.plan_epoch += 1;
         st.status_message = "已取消确认（未产生安装任务）".into();
         self.build_view_locked(&st)
+    }
+
+    fn plan_target_allowed(plan: &PlanView) -> bool {
+        plan.op == "install" && plan.provider == "auto-pacs" && plan.scope == "user"
+    }
+
+    fn plan_status_message(plan: &PlanView, is_retry: bool) -> String {
+        if !Self::plan_target_allowed(plan) {
+            return format!(
+                "首期仅允许 auto-pacs 用户级安装（收到 op={} provider={} scope={}），已阻止提交",
+                plan.op, plan.provider, plan.scope
+            );
+        }
+        if plan.requires_elevation {
+            return "该计划需要提权：首期禁止意外提权，已阻止提交".into();
+        }
+        if plan.expired {
+            return "计划已过期，请重新预览".into();
+        }
+        if is_retry {
+            format!("已生成重试预览 {}（须再次确认后才会提交）", plan.plan_id)
+        } else {
+            format!("已生成安装计划：{}（确认后才会提交）", plan.plan_id)
+        }
     }
 
     pub fn request_plan(&self, id: &str) -> Value {
@@ -1258,20 +1297,18 @@ impl StoreClient {
             Err(err) => return err,
         };
         // First-phase write boundary: only auto-pacs user applications are planned.
-        {
-            let st = self.inner.lock().unwrap();
+        let epoch = {
+            let mut st = self.inner.lock().unwrap();
             if let Some(entry) = st.entries.iter().find(|e| e.id == id) {
                 if !entry.can_install {
                     return err_response(403, "unsupported_action", &entry.action_note);
                 }
             }
-            // Clear any old plan before requesting a new one.
-        }
-        {
-            let mut st = self.inner.lock().unwrap();
             st.active_plan = None;
+            st.plan_epoch += 1;
             st.upstream_plan_calls += 1;
-        }
+            st.plan_epoch
+        };
         let mut body = Value::object();
         body.insert("interface_version", Value::Str(INTERFACE.into()));
         body.insert("cred", Value::Str(cred.clone()));
@@ -1290,14 +1327,18 @@ impl StoreClient {
             Err(e) => {
                 let msg = redact(&format!("预览请求失败：{e}"), &cred);
                 let mut st = self.inner.lock().unwrap();
-                st.status_message = msg.clone();
+                if st.plan_epoch == epoch {
+                    st.status_message = msg.clone();
+                }
                 return err_response(0, "read_failed", &msg);
             }
         };
         if resp.status != 200 {
             let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
             let mut st = self.inner.lock().unwrap();
-            st.status_message = format!("预览失败：{msg}");
+            if st.plan_epoch == epoch {
+                st.status_message = format!("预览失败：{msg}");
+            }
             return err_response(resp.status, &code, &msg);
         }
         let parsed = match crate::json::parse(&resp.body) {
@@ -1306,13 +1347,22 @@ impl StoreClient {
         };
         let plan = parse_plan_view(&parsed, "", now_ms());
         let mut st = self.inner.lock().unwrap();
-        if plan.requires_elevation {
-            st.status_message = "该计划需要提权：首期禁止意外提权，已阻止提交".into();
-        } else if plan.expired {
-            st.status_message = "计划已过期，请重新预览".into();
-        } else {
-            st.status_message = format!("已生成安装计划：{}（确认后才会提交）", plan.plan_id);
+        if st.plan_epoch != epoch {
+            return err_response(409, "plan_invalidated", "目标已切换或确认已取消，旧预览已丢弃");
         }
+        if !st.catalog_revision.is_empty()
+            && !plan.catalog_revision.is_empty()
+            && plan.catalog_revision != st.catalog_revision
+        {
+            st.status_message = "目录已变更，旧确认已失效，请重新预览".into();
+            return err_response(409, "state_changed", "目录修订已变更，请重新预览");
+        }
+        if !Self::plan_target_allowed(&plan) {
+            let msg = Self::plan_status_message(&plan, false);
+            st.status_message = msg.clone();
+            return err_response(403, "unsupported_action", &msg);
+        }
+        st.status_message = Self::plan_status_message(&plan, false);
         st.selected_id = plan.id.clone();
         st.active_plan = Some(plan.clone());
         let mut out = Value::object();
@@ -1339,6 +1389,20 @@ impl StoreClient {
             if plan.plan_id != plan_id {
                 st.status_message = "确认计划与当前目标不匹配，请重新预览".into();
                 return err_response(409, "plan_invalidated", "确认计划与当前目标不匹配，请重新预览");
+            }
+            if !Self::plan_target_allowed(&plan) {
+                let msg = Self::plan_status_message(&plan, false);
+                st.active_plan = None;
+                st.status_message = msg.clone();
+                return err_response(403, "unsupported_action", &msg);
+            }
+            if !st.catalog_revision.is_empty()
+                && !plan.catalog_revision.is_empty()
+                && plan.catalog_revision != st.catalog_revision
+            {
+                st.active_plan = None;
+                st.status_message = "目录已变更，旧确认已失效，请重新预览".into();
+                return err_response(409, "state_changed", "目录修订已变更，旧确认已失效，请重新预览");
             }
             if plan.requires_elevation {
                 st.status_message = "禁止接收意外提权，未提交安装".into();
@@ -1430,11 +1494,13 @@ impl StoreClient {
             Ok(p) => p,
             Err(err) => return err,
         };
-        {
+        let epoch = {
             let mut st = self.inner.lock().unwrap();
             st.active_plan = None;
+            st.plan_epoch += 1;
             st.upstream_retry_calls += 1;
-        }
+            st.plan_epoch
+        };
         let mut body = Value::object();
         body.insert("interface_version", Value::Str(INTERFACE.into()));
         body.insert("cred", Value::Str(cred.clone()));
@@ -1451,14 +1517,18 @@ impl StoreClient {
             Err(e) => {
                 let msg = redact(&format!("重试预览失败：{e}"), &cred);
                 let mut st = self.inner.lock().unwrap();
-                st.status_message = msg.clone();
+                if st.plan_epoch == epoch {
+                    st.status_message = msg.clone();
+                }
                 return err_response(0, "read_failed", &msg);
             }
         };
         if resp.status != 200 {
             let (code, msg) = parse_upstream_error(&resp.body, resp.status, &cred);
             let mut st = self.inner.lock().unwrap();
-            st.status_message = format!("无法重试：{msg}");
+            if st.plan_epoch == epoch {
+                st.status_message = format!("无法重试：{msg}");
+            }
             return err_response(resp.status, &code, &msg);
         }
         let parsed = match crate::json::parse(&resp.body) {
@@ -1467,9 +1537,17 @@ impl StoreClient {
         };
         let plan = parse_plan_view(&parsed, task_id, now_ms());
         let mut st = self.inner.lock().unwrap();
+        if st.plan_epoch != epoch {
+            return err_response(409, "plan_invalidated", "目标已切换或确认已取消，旧重试预览已丢弃");
+        }
+        if !Self::plan_target_allowed(&plan) {
+            let msg = Self::plan_status_message(&plan, true);
+            st.status_message = msg.clone();
+            return err_response(403, "unsupported_action", &msg);
+        }
         st.selected_id = plan.id.clone();
         st.active_plan = Some(plan.clone());
-        st.status_message = format!("已生成重试预览 {}（须再次确认后才会提交）", plan.plan_id);
+        st.status_message = Self::plan_status_message(&plan, true);
         let mut out = Value::object();
         out.insert("ok", Value::Bool(true));
         out.insert("http_status", Value::Int(200));
@@ -1579,8 +1657,11 @@ impl StoreClient {
         out.insert("plan_target_id", Value::Str(plan.as_ref().map(|p| p.id.clone()).unwrap_or_default()));
         out.insert("plan_title", Value::Str(plan.as_ref().map(|p| p.title.clone()).unwrap_or_default()));
         out.insert("plan_provider", Value::Str(plan.as_ref().map(|p| p.provider.clone()).unwrap_or_default()));
+        out.insert("plan_source", Value::Str(plan.as_ref().map(|p| p.source.clone()).unwrap_or_default()));
+        out.insert("plan_catalog_revision", Value::Str(plan.as_ref().map(|p| p.catalog_revision.clone()).unwrap_or_default()));
         out.insert("plan_version", Value::Str(plan.as_ref().map(|p| p.target_version.clone()).unwrap_or_default()));
         out.insert("plan_install_path", Value::Str(plan.as_ref().map(|p| p.install_path.clone()).unwrap_or_default()));
+        out.insert("plan_download_bytes", Value::Int(plan.as_ref().and_then(|p| p.estimated_download_bytes).unwrap_or(-1)));
         out.insert("plan_size_label", Value::Str(plan.as_ref().map(|p| p.download_size_label.clone()).unwrap_or_default()));
         out.insert("plan_requires_elevation", Value::Bool(plan.as_ref().map(|p| p.requires_elevation).unwrap_or(false)));
         out.insert("plan_expired", Value::Bool(plan.as_ref().map(|p| p.expired).unwrap_or(false)));
@@ -1588,7 +1669,12 @@ impl StoreClient {
             "plan_can_confirm",
             Value::Bool(
                 plan.as_ref()
-                    .map(|p| !p.requires_elevation && !p.expired && !p.plan_id.is_empty())
+                    .map(|p| {
+                        Self::plan_target_allowed(p)
+                            && !p.requires_elevation
+                            && !p.expired
+                            && !p.plan_id.is_empty()
+                    })
                     .unwrap_or(false),
             ),
         );
@@ -1757,5 +1843,114 @@ mod tests {
         let view = client.view();
         assert_eq!(view.get_i64("upstream_submit_calls"), Some(0));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_non_pacs_or_system_or_uninstall_plan_and_catalog_rev_drift() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = match idx {
+                    0 => r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                    1 => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"rev-1","provider":"winget","query":"","entries":[{"id":"a","title":"A","mapping":{"provider":"auto-pacs","package_id":"a","scope":"user","version":"1.0"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                    2 => format!(
+                        r#"{{"plan_id":"p-bad-prov","id":"a","title":"A","op":"install","target":{{"provider":"winget","package_id":"a","scope":"user","source":"s"}},"catalog_revision":"rev-1","requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    ),
+                    3 => format!(
+                        r#"{{"plan_id":"p-good","id":"a","title":"A","op":"install","target":{{"provider":"auto-pacs","package_id":"a","scope":"user","source":"s"}},"catalog_revision":"rev-1","requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    ),
+                    _ => r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"rev-2","provider":"winget","query":"","entries":[{"id":"a","title":"A","mapping":{"provider":"auto-pacs","package_id":"a","scope":"user","version":"1.1"},"actions":["install"],"availability":"supported"}]}"#.to_string(),
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let _ = client.query_catalog("", Some(1));
+        let bad = client.request_plan("a");
+        assert_eq!(bad.get_str("code"), Some("unsupported_action"));
+        assert_eq!(client.view().get_bool("has_plan"), Some(false));
+
+        let good = client.request_plan("a");
+        assert_eq!(good.get_bool("ok"), Some(true));
+        assert_eq!(client.view().get_bool("has_plan"), Some(true));
+
+        // Catalog revision change invalidates active_plan and blocks submit.
+        let _ = client.query_catalog("", Some(2));
+        assert_eq!(client.view().get_bool("has_plan"), Some(false));
+        let s = client.submit_plan("p-good", None);
+        assert_eq!(s.get_str("code"), Some("plan_invalidated"));
+        assert_eq!(client.view().get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn discards_inflight_plan_when_cancelled_or_target_switched() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            for idx in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let body = if idx == 0 {
+                    r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string()
+                } else {
+                    thread::sleep(Duration::from_millis(120));
+                    format!(
+                        r#"{{"plan_id":"p-late","id":"a","title":"A","op":"install","target":{{"provider":"auto-pacs","package_id":"a","scope":"user","source":"s"}},"requires_elevation":false,"expires_at_ms":{}}}"#,
+                        now_ms() + 60_000
+                    )
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        assert_eq!(client.check_session().get_bool("ok"), Some(true));
+        let c1 = client.clone();
+        let t1 = thread::spawn(move || c1.request_plan("a"));
+        thread::sleep(Duration::from_millis(30));
+        let _ = client.cancel_plan();
+        let late = t1.join().unwrap();
+        assert_eq!(late.get_str("code"), Some("plan_invalidated"));
+        assert_eq!(client.view().get_bool("has_plan"), Some(false));
+        assert_eq!(client.view().get_i64("upstream_submit_calls"), Some(0));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_credential_containing_crlf() {
+        let client = StoreClient::new(Config {
+            service_url: "http://127.0.0.1:17861".into(),
+            session_cred: "tok\r\nX-Inject: 1".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let s = client.check_session();
+        assert_eq!(s.get_bool("ok"), Some(false));
+        assert_eq!(s.get_str("code"), Some("invalid_cred"));
     }
 }

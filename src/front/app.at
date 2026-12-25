@@ -354,6 +354,8 @@ widget App {
                 .last_task_id = v.last_task_id
                 .tasks = v.tasks
                 .inventory = v.inventory
+                .tasks_error = v.tasks_error
+                .inventory_error = v.inventory_error
                 .status_message = v.status_message
                 if v.last_task_id != "" {
                     .active_tab = "tasks"
@@ -371,9 +373,11 @@ widget App {
         }
         .RetryTask(tid) -> {
             let v = store_retry(tid).wait
-            .active_tab = "discover"
-            .tab_label = "发现"
-            .detail_open = v.has_plan
+            if v.has_plan {
+                .active_tab = "discover"
+                .tab_label = "发现"
+                .detail_open = true
+            }
             .selected_id = v.selected_id
             .has_plan = v.has_plan
             .plan_id = v.plan_id
