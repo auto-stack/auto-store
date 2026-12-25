@@ -15,7 +15,7 @@
 | 2 | 搜索、详情、用户级安装计划 | 可与 [Man-010](../../../auto-man/docs/plans/010-store-install-service.md) 并行开发。使用固定响应验证交互，再通过真实宿主核对来源、路径和版本。 |
 | 3 | 确认与提交、任务、已安装、失败恢复 | 依赖 Man-010 的真实服务。关闭再打开可找回同一任务，CLI 与窗口读取同一份安装结果。 |
 
-[AutoPacs 004–006](../../../auto-pacs/docs/roadmaps/auto-pacs-roadmap.md#phase-1) 负责 AutoScape 与 AutoEdit 的多应用发行。其上线可独立推进。Store 首次联验使用已发布的 AutoScape 和隔离测试制品，后续接收 AutoEdit 实包作为第二个产品。Store 尚未发布时，应用列表不出现 Store 自身。
+[AutoPacs 004–006](../../../auto-pacs/docs/roadmaps/auto-pacs-roadmap.md#phase-1) 已于 2026-12-25 完成双应用发行。[006 交付报告](../../../auto-pacs/docs/reports/006-auto-edit-pilot.md)记录了正式快照序号 2 中的 AutoScape 0.1.0 和 AutoEdit 0.5.1。Store 首次联验按 001 使用正式目录只读核对和隔离测试包安装，可用 AutoEdit 核对第二项产品。Store 尚未发布时，应用列表不出现 Store 自身。
 
 ## 后续交付
 
