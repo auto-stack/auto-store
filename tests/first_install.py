@@ -213,9 +213,42 @@ def run_av_window(
     env["AUTO_UI_MIN_FRAMES"] = "1"
 
     cmd = [str(auto_bin), "run", "-r", "av"]
-    if sys.platform != "win32" and shutil.which("xvfb-run"):
-        cmd = ["xvfb-run", "-a", *cmd]
-    cp = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=20)
+    weston_proc: subprocess.Popen | None = None
+    weston_dir: tempfile.TemporaryDirectory | None = None
+    try:
+        if sys.platform != "win32":
+            if not env.get("WAYLAND_DISPLAY") and shutil.which("weston"):
+                weston_dir = tempfile.TemporaryDirectory(prefix="store001-weston-")
+                sock_name = f"wayland-store-{os.getpid()}-{free_port()}"
+                os.chmod(weston_dir.name, 0o700)
+                w_env = os.environ.copy()
+                w_env["XDG_RUNTIME_DIR"] = weston_dir.name
+                weston_proc = subprocess.Popen(
+                    ["weston", "--backend=headless", f"--socket={sock_name}", "--no-config"],
+                    env=w_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                sock_path = Path(weston_dir.name) / sock_name
+                deadline = time.time() + 2.0
+                while time.time() < deadline and not sock_path.exists():
+                    if weston_proc.poll() is not None:
+                        break
+                    time.sleep(0.03)
+                if sock_path.exists():
+                    env["XDG_RUNTIME_DIR"] = weston_dir.name
+                    env["WAYLAND_DISPLAY"] = sock_name
+                    env.setdefault("ICED_BACKEND", "wgpu")
+                else:
+                    stop_proc(weston_proc)
+                    weston_proc = None
+            elif not env.get("WAYLAND_DISPLAY") and shutil.which("xvfb-run"):
+                cmd = ["xvfb-run", "-a", *cmd]
+        cp = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=20)
+    finally:
+        stop_proc(weston_proc)
+        if weston_dir is not None:
+            weston_dir.cleanup()
     last_trace = json.loads(trace.read_text(encoding="utf-8").strip().splitlines()[-1]) if trace.is_file() else {}
     ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path.is_file() else {}
     return cp.returncode, last_trace, ev, cp.stdout + "\n" + cp.stderr
@@ -295,22 +328,30 @@ _FIXTURE_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 def build_signed_zip(archives: Path, artifact_id: str, version: str, *, bad_manifest: bool = False) -> dict:
     target_os, target_arch = host_os_arch()
+    entry_name = f"{artifact_id}.exe" if target_os == "windows" else artifact_id
     exe_bytes = b"MZ store-001 fixture entrypoint\n" if target_os == "windows" else b"#!/bin/sh\necho store-001-ok\n"
     exe_sha = hashlib.sha256(exe_bytes).hexdigest()
     manifest = {
         "app": artifact_id,
         "version": version,
         "source_revision": _FIXTURE_COMMIT,
-        "files": [{"path": f"{artifact_id}.exe", "bytes": len(exe_bytes), "sha256": "0" * 64 if bad_manifest else exe_sha}],
+        "files": [{"path": entry_name, "bytes": len(exe_bytes), "sha256": "0" * 64 if bad_manifest else exe_sha}],
     }
     manifest_bytes = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
     zip_name = f"{artifact_id}-{version}.zip"
     zip_path = archives / zip_name
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
-        for rel, body in [(f"payload/{artifact_id}.exe", exe_bytes), ("payload/resources/release-manifest.json", manifest_bytes)]:
+        for rel, body, mode in [
+            (f"payload/{entry_name}", exe_bytes, 0o100755),
+            ("payload/resources/release-manifest.json", manifest_bytes, 0o100644),
+        ]:
             info = zipfile.ZipInfo(rel)
-            info.create_system = 0
-            info.external_attr = 0
+            if target_os == "windows":
+                info.create_system = 0
+                info.external_attr = 0
+            else:
+                info.create_system = 3
+                info.external_attr = mode << 16
             zf.writestr(info, body)
     zip_bytes = zip_path.read_bytes()
     return {
@@ -326,7 +367,7 @@ def build_signed_zip(archives: Path, artifact_id: str, version: str, *, bad_mani
         "sha256": hashlib.sha256(zip_bytes).hexdigest(),
         "archive": "zip",
         "manifest_path": "payload/resources/release-manifest.json",
-        "entrypoint": f"payload/{artifact_id}.exe",
+        "entrypoint": f"payload/{entry_name}",
         "runtime_requirements": [],
     }
 
@@ -928,7 +969,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
         (state / "policy.json").write_text(
             json.dumps({
                 "entries": [
-                    {"cred": owner, "principal": "store-owner", "operations": ["search", "inventory", "plan", "submit", "task", "retry"]},
+                    {"cred": owner, "principal": "store-owner", "operations": ["search", "inventory", "plan", "submit", "task", "retry", "launch"]},
                     {"cred": readonly, "principal": "store-readonly", "operations": ["search", "inventory", "task"]},
                 ]
             }),
@@ -1055,7 +1096,14 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 inv_a = [e for e in cli_inv["entries"] if e["package_id"] == "store-demo-a"]
                 assert len(inv_a) == 1 and inv_a[0]["provider"] == "auto-pacs" and inv_a[0]["version"] == "1.0.0"
                 assert inv_a[0]["install_path"] == tasks[tid]["install_path"]
-                return f"installed store-demo-a (task={tid}); duplicate idempotent; reopen+AV+CLI agree"
+                launcher_path = localappdata / "auto" / "bin" / exe_name("store-demo-a")
+                assert launcher_path.is_file(), f"missing launcher at {launcher_path}"
+                if sys.platform != "win32":
+                    l_cp = subprocess.run([str(launcher_path)], capture_output=True, text=True, timeout=5)
+                    assert l_cp.returncode == 0 and "store-001-ok" in l_cp.stdout, (l_cp.returncode, l_cp.stdout, l_cp.stderr)
+                _, launch_res = http_json(u2, "POST", "/api/store/launch", {"id": "store-demo-a"})
+                assert launch_res.get("ok") is True and launch_res.get("pid", 0) > 0, launch_res
+                return f"installed store-demo-a (task={tid}); duplicate idempotent; reopen+AV+CLI+launcher+launch agree"
             finally:
                 stop_proc(b1)
                 stop_proc(b2)
@@ -1087,18 +1135,14 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 stop_proc(host)
 
     run_case(results, "V-01-integration", v01_integration)
+    run_case(results, "V-04-integration", v04_integration)
+    run_case(results, "V-05-integration", v05_integration)
     if sys.platform != "win32":
         status = "not_run" if args.allow_linux_v06_defer else "fail"
-        for cid, why in [
-            ("V-04-integration", "auto-man registers PacsProvider on Windows only (provider/mod.rs:125-132). Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"),
-            ("V-05-integration", "auto-man registers PacsProvider on Windows only (provider/mod.rs:125-132). Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"),
-            ("V-06-integration", "official stable AutoPacs index currently publishes windows/x86_64 only. Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"),
-        ]:
-            results.append({"case_id": cid, "status": status, "elapsed_s": 0.0, "detail": f"NOT_RUN on Linux aarch64: {why}"})
-            print(f"[{status.upper()}] {cid}: NOT_RUN on Linux aarch64: {why}")
+        why = "official stable AutoPacs index currently publishes windows/x86_64 only. Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"
+        results.append({"case_id": "V-06-integration", "status": status, "elapsed_s": 0.0, "detail": f"NOT_RUN on Linux aarch64: {why}"})
+        print(f"[{status.upper()}] V-06-integration: NOT_RUN on Linux aarch64: {why}")
     else:
-        run_case(results, "V-04-integration", v04_integration)
-        run_case(results, "V-05-integration", v05_integration)
         def v06_windows() -> str:
             trust_src = find_trust_file(args.trust)
             with tempfile.TemporaryDirectory(prefix="store001-int-v06-") as tmp:
