@@ -8,7 +8,7 @@ title: "Auto Store"
 title_zh: "Auto Store · 软件中心"
 icon: "package"
 category: "system"
-window: "fit"
+window: "1080x720"
 
 dep themes {
     path: "vendor/themes"

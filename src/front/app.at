@@ -1,5 +1,6 @@
 // src/front/app.at — Auto Store standalone window (PLAN-001, auto.install/1)
 //
+// Visual baseline: docs/designs/mockups/01-discover-light.jpg .. 05-installed-dark.jpg
 // First-phase boundary:
 // - Discover -> Detail -> Confirm Plan -> Submit (idempotent) -> Tasks & Installed reconciliation
 // - Never guesses a service port or carries credentials in UI state or URLs
@@ -9,17 +10,38 @@
 use back.api: store_reload, store_search, store_select, store_cancel_plan, store_plan, store_submit, store_retry, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
-style tab_btn_active = "px-3 py-1.5 rounded-md border border-primary bg-primary text-primary-foreground text-sm font-medium"
-style tab_btn_idle = "px-3 py-1.5 rounded-md border border-border bg-card text-foreground text-sm hover:bg-muted"
-style primary_btn = "px-3 py-1.5 rounded-md border border-primary bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90"
-style secondary_btn = "px-3 py-1.5 rounded-md border border-border bg-card text-foreground text-sm hover:bg-muted"
-style card_box = "p-3 rounded-md border border-border bg-card gap-2"
-style entry_row_idle = "p-3 rounded-md border border-border bg-card gap-1"
+style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center gap-2.5 bg-primary/10 text-primary text-sm font-medium"
+style nav_btn_idle = "w-full px-3 py-2 rounded-lg border-0 flex items-center gap-2.5 bg-transparent text-sidebar-foreground text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+style primary_btn = "h-9 w-auto px-3.5 rounded-lg border border-primary bg-primary text-primary-foreground text-sm font-medium flex items-center gap-1.5 hover:bg-primary/90"
+style secondary_btn = "h-9 w-auto px-3 rounded-lg border border-border bg-card text-foreground text-sm flex items-center gap-1.5 hover:bg-muted"
+style compact_btn = "h-8 flex-1 px-2.5 rounded-lg border border-border bg-card text-foreground text-xs flex items-center justify-center gap-1.5 hover:bg-muted"
+style card_box = "p-4 rounded-xl border border-border bg-card gap-3"
+style card_box_selected = "p-4 rounded-xl border border-primary bg-card gap-3"
+style spec_table = "rounded-lg border border-border bg-background"
+style spec_row = "px-4 py-2.5 border-b border-border items-center justify-between gap-4"
+style spec_row_last = "px-4 py-2.5 items-center justify-between gap-4"
+style top_bar = "px-6 py-3.5 border-b border-border items-center justify-between gap-3 shrink-0"
+style section_bar = "px-6 py-4 border-b border-border items-center justify-between gap-3 shrink-0"
+style scroll_body = "flex-1 w-full"
+style body_stack = "p-6 gap-3"
+style detail_stack = "p-6 gap-4"
+style pill_primary = "px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-medium"
+style pill_muted = "px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground text-xs"
+style pill_ok = "px-2.5 py-0.5 rounded-full bg-success/15 text-success text-xs font-medium"
+style pill_warn = "px-2.5 py-0.5 rounded-full bg-warning/15 text-warning text-xs font-medium"
+style pill_err = "px-2.5 py-0.5 rounded-full bg-destructive/15 text-destructive text-xs font-medium"
+style callout_ok = "p-3.5 rounded-lg border border-success/30 bg-success/10 items-center gap-2.5"
+style callout_err = "p-3.5 rounded-lg border border-destructive/30 bg-destructive/10 items-center gap-2.5"
+style callout_info = "p-3.5 rounded-lg border border-border bg-muted items-center gap-2.5"
+style icon_tile_primary = "w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"
+style icon_tile_muted = "w-11 h-11 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0"
 style caption_text = "text-xs text-muted-foreground"
 style section_title = "text-sm font-semibold text-foreground"
+style page_title = "text-lg font-bold text-foreground"
+style ok_text = "text-xs text-success"
 style warn_text = "text-xs text-warning"
 style err_text = "text-xs text-destructive"
-style ok_text = "text-xs text-success"
+style value_text = "text-xs text-foreground font-medium"
 
 fn session_badge(ready bool, state str) str {
     if ready {
@@ -28,6 +50,7 @@ fn session_badge(ready bool, state str) str {
     if state == "missing_config" { return "未配置服务地址" }
     if state == "invalid_url" { return "服务地址非法" }
     if state == "missing_cred" { return "缺少会话凭据" }
+    if state == "invalid_cred" { return "会话凭据非法" }
     if state == "service_unreachable" { return "服务不可达" }
     if state == "protocol_mismatch" { return "协议版本不匹配" }
     return "等待连接"
@@ -86,6 +109,8 @@ widget App {
         var plan_target_id str = ""
         var plan_title str = ""
         var plan_provider str = ""
+        var plan_source str = ""
+        var plan_catalog_revision str = ""
         var plan_version str = ""
         var plan_install_path str = ""
         var plan_size_label str = ""
@@ -174,6 +199,8 @@ widget App {
             .plan_target_id = v.plan_target_id
             .plan_title = v.plan_title
             .plan_provider = v.plan_provider
+            .plan_source = v.plan_source
+            .plan_catalog_revision = v.plan_catalog_revision
             .plan_version = v.plan_version
             .plan_install_path = v.plan_install_path
             .plan_size_label = v.plan_size_label
@@ -326,6 +353,8 @@ widget App {
             let v = store_cancel_plan().wait
             .detail_open = false
             .has_plan = v.has_plan
+            .plan_source = ""
+            .plan_catalog_revision = ""
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
         }
@@ -337,6 +366,8 @@ widget App {
                 .plan_target_id = v.plan_target_id
                 .plan_title = v.plan_title
                 .plan_provider = v.plan_provider
+                .plan_source = v.plan_source
+                .plan_catalog_revision = v.plan_catalog_revision
                 .plan_version = v.plan_version
                 .plan_install_path = v.plan_install_path
                 .plan_size_label = v.plan_size_label
@@ -368,6 +399,8 @@ widget App {
             let v = store_cancel_plan().wait
             .has_plan = v.has_plan
             .plan_id = v.plan_id
+            .plan_source = ""
+            .plan_catalog_revision = ""
             .plan_can_confirm = v.plan_can_confirm
             .status_message = v.status_message
         }
@@ -384,6 +417,8 @@ widget App {
             .plan_target_id = v.plan_target_id
             .plan_title = v.plan_title
             .plan_provider = v.plan_provider
+            .plan_source = v.plan_source
+            .plan_catalog_revision = v.plan_catalog_revision
             .plan_version = v.plan_version
             .plan_install_path = v.plan_install_path
             .plan_size_label = v.plan_size_label
@@ -395,270 +430,666 @@ widget App {
     }
 
     view {
-        col {
-            style: "w-full h-full p-4 gap-3 bg-background text-foreground"
+        row {
+            style: "w-full h-full bg-background text-foreground overflow-hidden"
 
-            row {
-                style: "items-center justify-between gap-2 pb-2 border-b border-border"
-                row {
-                    style: "items-center gap-2"
-                    text "Auto Store · 软件中心" { style: "text-lg font-semibold text-foreground" }
-                    if .session_ready {
-                        text .session_badge_text { style: ok_text }
-                    } else {
-                        text .session_badge_text { style: warn_text }
-                    }
-                }
-                row {
-                    style: "items-center gap-2"
-                    if .active_tab == "discover" {
-                        button "发现" {
-                            onclick: .TabDiscover
-                            style: tab_btn_active
-                        }
-                    } else {
-                        button "发现" {
-                            onclick: .TabDiscover
-                            style: tab_btn_idle
-                        }
-                    }
-                    if .active_tab == "tasks" {
-                        button "任务" {
-                            onclick: .TabTasks
-                            style: tab_btn_active
-                        }
-                    } else {
-                        button "任务" {
-                            onclick: .TabTasks
-                            style: tab_btn_idle
-                        }
-                    }
-                    if .active_tab == "installed" {
-                        button "已安装" {
-                            onclick: .TabInstalled
-                            style: tab_btn_active
-                        }
-                    } else {
-                        button "已安装" {
-                            onclick: .TabInstalled
-                            style: tab_btn_idle
-                        }
-                    }
-                    button "刷新" {
-                        onclick: .ReloadAll
-                        style: secondary_btn
-                    }
-                    button "主题" {
-                        onclick: .ToggleDark
-                        style: secondary_btn
-                    }
-                }
-            }
+            // ── Left Sidebar ─────────────────────────────────────────────────
+            col {
+                style: "w-56 shrink-0 h-full bg-sidebar-background border-r border-sidebar-border p-3 justify-between gap-3"
 
-            if !.session_ready && .session_error_message != "" {
                 col {
-                    style: card_box
-                    text .session_error_message { style: err_text }
+                    style: "gap-4"
+
+                    // Brand header
+                    row {
+                        style: "items-center gap-2.5 px-1.5 pt-1"
+                        col {
+                            style: "w-9 h-9 rounded-lg bg-primary text-primary-foreground items-center justify-center shrink-0"
+                            icon (name: "package", size: 18)
+                        }
+                        col {
+                            style: "gap-0.5"
+                            text "Auto Store" { style: section_title }
+                            text "软件中心" { style: caption_text }
+                        }
+                    }
+
+                    // Primary navigation
+                    col {
+                        style: "gap-1"
+                        if .active_tab == "discover" {
+                            button {
+                                onclick: .TabDiscover
+                                style: nav_btn_active
+                                icon (name: "compass", size: 15)
+                                text "发现" { style: "text-sm font-medium" }
+                            }
+                        } else {
+                            button {
+                                onclick: .TabDiscover
+                                style: nav_btn_idle
+                                icon (name: "compass", size: 15)
+                                text "发现" { style: "text-sm" }
+                            }
+                        }
+                        if .active_tab == "tasks" {
+                            button {
+                                onclick: .TabTasks
+                                style: nav_btn_active
+                                icon (name: "list-checks", size: 15)
+                                text "任务" { style: "text-sm font-medium" }
+                            }
+                        } else {
+                            button {
+                                onclick: .TabTasks
+                                style: nav_btn_idle
+                                icon (name: "list-checks", size: 15)
+                                text "任务" { style: "text-sm" }
+                            }
+                        }
+                        if .active_tab == "installed" {
+                            button {
+                                onclick: .TabInstalled
+                                style: nav_btn_active
+                                icon (name: "hard-drive", size: 15)
+                                text "已安装" { style: "text-sm font-medium" }
+                            }
+                        } else {
+                            button {
+                                onclick: .TabInstalled
+                                style: nav_btn_idle
+                                icon (name: "hard-drive", size: 15)
+                                text "已安装" { style: "text-sm" }
+                            }
+                        }
+                    }
+                }
+
+                // Pinned bottom service status card
+                col {
+                    style: "p-3 rounded-xl border border-border bg-card gap-2"
+                    row {
+                        style: "items-center gap-1.5"
+                        if .session_ready {
+                            icon (name: "check-circle", size: 13, style: "text-success shrink-0")
+                            text .session_badge_text { style: ok_text }
+                        } else {
+                            icon (name: "alert-triangle", size: 13, style: "text-warning shrink-0")
+                            text .session_badge_text { style: warn_text }
+                        }
+                    }
+                    if .catalog_revision != "" {
+                        text "目录修订: " + .catalog_revision { style: caption_text }
+                    }
+                    row {
+                        style: "items-center gap-1.5"
+                        button {
+                            onclick: .ReloadAll
+                            style: compact_btn
+                            icon (name: "refresh-cw", size: 12)
+                            text "刷新" { style: "text-xs" }
+                        }
+                        if .dark_mode {
+                            button {
+                                onclick: .ToggleDark
+                                style: compact_btn
+                                icon (name: "sun", size: 12)
+                                text "浅色" { style: "text-xs" }
+                            }
+                        } else {
+                            button {
+                                onclick: .ToggleDark
+                                style: compact_btn
+                                icon (name: "moon", size: 12)
+                                text "深色" { style: "text-xs" }
+                            }
+                        }
+                    }
                 }
             }
 
-            if .active_tab == "discover" {
-                row {
-                    style: "items-center gap-2"
-                    input (placeholder: "搜索软件名称、ID 或用途（空查询列出全部）", value: .query, style: "flex-1 px-3 py-2 rounded-md border border-border bg-card text-foreground text-sm") {
-                        oninput: .QueryChanged
-                        onkeydown.enter: .OpenDetail
-                    }
-                    button "搜索" {
-                        onclick: .RunSearch
-                        style: primary_btn
-                    }
-                    button "↑" {
-                        onclick: .SelectPrev
-                        style: secondary_btn
-                    }
-                    button "↓" {
-                        onclick: .SelectNext
-                        style: secondary_btn
-                    }
-                    button "详情" {
-                        onclick: .OpenDetail
-                        style: secondary_btn
-                    }
-                }
+            // ── Right Main Workspace ─────────────────────────────────────────
+            col {
+                style: "flex-1 h-full bg-background overflow-hidden"
 
-                if .catalog_error != "" {
+                if !.session_ready && .session_error_message != "" {
                     col {
-                        style: card_box
-                        text "目录服务不可用：" + .catalog_error { style: err_text }
-                        text "您仍可切换到“任务”或“已安装”查看本机状态。" { style: caption_text }
-                    }
-                }
-
-                if .has_plan {
-                    col {
-                        style: card_box
-                        text "确认安装计划" { style: section_title }
-                        text "产品: " + .plan_title + " (" + .plan_target_id + ")" { style: "text-sm text-foreground" }
-                        text "版本: " + .plan_version + " · 来源: " + .plan_provider { style: caption_text }
-                        text "下载大小: " + .plan_size_label { style: caption_text }
-                        text "安装路径: " + .plan_install_path { style: caption_text }
-                        if .plan_requires_elevation {
-                            text "需要系统提权：首期禁止意外提权，已阻止提交。" { style: err_text }
-                        } else {
-                            text "权限: 普通用户级（无需提权）" { style: ok_text }
-                        }
-                        if .plan_expired {
-                            text "计划已过期，请返回并重新预览。" { style: err_text }
-                        }
+                        style: "px-6 pt-3 shrink-0"
                         row {
-                            style: "items-center gap-2"
-                            if .plan_can_confirm {
-                                button "确认安装" {
-                                    onclick: .ConfirmInstall
-                                    style: primary_btn
-                                }
-                            }
-                            button "重新预览" {
-                                onclick: .RequestPlan
-                                style: secondary_btn
-                            }
-                            button "返回" {
+                            style: callout_err
+                            icon (name: "alert-triangle", size: 15, style: "text-destructive shrink-0")
+                            text .session_error_message { style: err_text }
+                        }
+                    }
+                }
+
+                // ── Discover Tab ─────────────────────────────────────────────
+                if .active_tab == "discover" {
+
+                    // Case A: Confirm Install Plan View (03-plan-confirm-light.jpg)
+                    if .has_plan {
+                        row {
+                            style: top_bar
+                            button {
                                 onclick: .CancelPlan
                                 style: secondary_btn
+                                icon (name: "arrow-left", size: 14)
+                                text "返回详情" { style: "text-sm" }
+                            }
+                            text "步骤 2 / 2 · 核对并确认" { style: pill_primary }
+                        }
+
+                        scroll {
+                            style: scroll_body
+                            col {
+                                style: detail_stack
+                                col {
+                                    style: card_box
+                                    row {
+                                        style: "items-center gap-3.5"
+                                        col {
+                                            style: "w-11 h-11 rounded-xl bg-primary text-primary-foreground items-center justify-center shrink-0"
+                                            icon (name: "shield-check", size: 20)
+                                        }
+                                        col {
+                                            style: "gap-0.5 flex-1"
+                                            text "确认安装计划" { style: page_title }
+                                            text "请核对以下由 AutoMan 服务生成的受签名安装计划，确认后将以幂等键提交" { style: caption_text }
+                                        }
+                                    }
+
+                                    col {
+                                        style: spec_table
+                                        row {
+                                            style: spec_row
+                                            text "目标产品" { style: caption_text }
+                                            text .plan_title + " (" + .plan_target_id + ")" { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "目标版本" { style: caption_text }
+                                            text .plan_version { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "软件来源" { style: caption_text }
+                                            if .plan_source != "" {
+                                                text .plan_provider + " · " + .plan_source { style: value_text }
+                                            } else {
+                                                text .plan_provider { style: value_text }
+                                            }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "预计下载大小" { style: caption_text }
+                                            text .plan_size_label { style: value_text }
+                                        }
+                                        if .plan_catalog_revision != "" {
+                                            row {
+                                                style: spec_row
+                                                text "受管安装路径" { style: caption_text }
+                                                text .plan_install_path { style: value_text }
+                                            }
+                                            row {
+                                                style: spec_row_last
+                                                text "目录修订" { style: caption_text }
+                                                text .plan_catalog_revision { style: value_text }
+                                            }
+                                        } else {
+                                            row {
+                                                style: spec_row_last
+                                                text "受管安装路径" { style: caption_text }
+                                                text .plan_install_path { style: value_text }
+                                            }
+                                        }
+                                    }
+
+                                    if .plan_requires_elevation {
+                                        row {
+                                            style: callout_err
+                                            icon (name: "shield-alert", size: 16, style: "text-destructive shrink-0")
+                                            text "需要系统提权：首期禁止意外提权，已阻止提交。" { style: err_text }
+                                        }
+                                    } else if .plan_expired {
+                                        row {
+                                            style: callout_err
+                                            icon (name: "alert-triangle", size: 16, style: "text-destructive shrink-0")
+                                            text "计划已过期，请点击“重新预览”或返回重新获取安装计划。" { style: err_text }
+                                        }
+                                    } else {
+                                        row {
+                                            style: callout_ok
+                                            icon (name: "shield-check", size: 16, style: "text-success shrink-0")
+                                            col {
+                                                style: "gap-0.5 flex-1"
+                                                text "权限核验通过：普通用户级（无需系统提权）" { style: ok_text }
+                                                text "此计划仅写入当前用户受管目录，不影响系统全局或其他应用。" { style: caption_text }
+                                            }
+                                        }
+                                    }
+
+                                    row {
+                                        style: "pt-3 border-t border-border items-center justify-end gap-2"
+                                        if .plan_can_confirm {
+                                            button {
+                                                onclick: .ConfirmInstall
+                                                style: primary_btn
+                                                icon (name: "check", size: 14)
+                                                text "确认安装" { style: "text-sm font-medium" }
+                                            }
+                                        }
+                                        button {
+                                            onclick: .RequestPlan
+                                            style: secondary_btn
+                                            icon (name: "rotate-cw", size: 14)
+                                            text "重新预览" { style: "text-sm" }
+                                        }
+                                        button "返回" {
+                                            onclick: .CancelPlan
+                                            style: secondary_btn
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                if .detail_open && .has_selected && !.has_plan {
-                    col {
-                        style: card_box
-                        text "软件详情: " + .selected_title { style: section_title }
-                        text "包 ID: " + .selected_package_id + " · 来源: " + .selected_provider + " · 范围: " + .selected_scope { style: caption_text }
-                        text "版本: " + .selected_version { style: caption_text }
-                        if .selected_can_install {
-                            text .selected_action_note { style: ok_text }
-                        } else {
-                            text .selected_action_note { style: warn_text }
-                        }
+                    // Case B: Software Detail View (02-detail-light.jpg)
+                    if .detail_open && .has_selected && !.has_plan {
                         row {
-                            style: "items-center gap-2"
-                            if .selected_can_install {
-                                button "预览安装" {
-                                    onclick: .RequestPlan
-                                    style: primary_btn
+                            style: top_bar
+                            button {
+                                onclick: .BackToDiscover
+                                style: secondary_btn
+                                icon (name: "arrow-left", size: 14)
+                                text "返回发现" { style: "text-sm" }
+                            }
+                            text .selected_package_id { style: pill_muted }
+                        }
+
+                        scroll {
+                            style: scroll_body
+                            col {
+                                style: detail_stack
+
+                                // Hero card
+                                col {
+                                    style: card_box
+                                    row {
+                                        style: "items-center justify-between gap-4"
+                                        row {
+                                            style: "items-center gap-3.5 flex-1"
+                                            if .selected_can_install {
+                                                col {
+                                                    style: icon_tile_primary
+                                                    icon (name: "package", size: 22)
+                                                }
+                                            } else {
+                                                col {
+                                                    style: icon_tile_muted
+                                                    icon (name: "package", size: 22)
+                                                }
+                                            }
+                                            col {
+                                                style: "gap-1.5 flex-1"
+                                                text .selected_title { style: page_title }
+                                                row {
+                                                    style: "items-center gap-2"
+                                                    if .selected_can_install {
+                                                        text .selected_provider { style: pill_primary }
+                                                    } else {
+                                                        text .selected_provider { style: pill_muted }
+                                                    }
+                                                    text "v" + .selected_version { style: pill_muted }
+                                                    text .selected_scope { style: pill_muted }
+                                                }
+                                            }
+                                        }
+                                        row {
+                                            style: "items-center gap-2 shrink-0"
+                                            if .selected_can_install {
+                                                button {
+                                                    onclick: .RequestPlan
+                                                    style: primary_btn
+                                                    icon (name: "shield-check", size: 14)
+                                                    text "预览安装" { style: "text-sm font-medium" }
+                                                }
+                                            }
+                                            button "返回" {
+                                                onclick: .BackToDiscover
+                                                style: secondary_btn
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Metadata grid card
+                                col {
+                                    style: card_box
+                                    text "条目信息与操作边界" { style: section_title }
+                                    col {
+                                        style: spec_table
+                                        row {
+                                            style: spec_row
+                                            text "包 ID" { style: caption_text }
+                                            text .selected_package_id { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "软件来源 (provider)" { style: caption_text }
+                                            text .selected_provider { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "安装范围 (scope)" { style: caption_text }
+                                            text .selected_scope { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row
+                                            text "目录版本" { style: caption_text }
+                                            text .selected_version { style: value_text }
+                                        }
+                                        row {
+                                            style: spec_row_last
+                                            text "操作状态" { style: caption_text }
+                                            if .selected_can_install {
+                                                text .selected_action_note { style: ok_text }
+                                            } else {
+                                                text .selected_action_note { style: warn_text }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Info callout banner
+                                row {
+                                    style: callout_info
+                                    icon (name: "info", size: 15, style: "text-muted-foreground shrink-0")
+                                    text "点击“预览安装”仅向受信任的 AutoMan 服务请求安装计划，在您核对路径与权限并显式确认前不会执行任何写入。" { style: caption_text }
                                 }
                             }
-                            button "返回" {
-                                onclick: .BackToDiscover
+                        }
+                    }
+
+                    // Case C: Discover List View (01-discover-light.jpg)
+                    if !.detail_open && !.has_plan {
+                        row {
+                            style: top_bar
+                            row {
+                                style: "flex-1 h-9 px-3 rounded-lg border border-border bg-card items-center gap-2"
+                                icon (name: "search", size: 14, style: "text-muted-foreground shrink-0")
+                                input (placeholder: "搜索软件名称、ID 或用途（空查询列出全部）", value: .query, style: "flex-1 text-sm bg-transparent text-foreground border-0") {
+                                    oninput: .QueryChanged
+                                    onkeydown.enter: .OpenDetail
+                                }
+                            }
+                            button "搜索" {
+                                onclick: .RunSearch
+                                style: primary_btn
+                            }
+                            button {
+                                onclick: .SelectPrev
+                                style: secondary_btn
+                                icon (name: "arrow-up", size: 14)
+                            }
+                            button {
+                                onclick: .SelectNext
+                                style: secondary_btn
+                                icon (name: "arrow-down", size: 14)
+                            }
+                            button "详情" {
+                                onclick: .OpenDetail
                                 style: secondary_btn
                             }
                         }
-                    }
-                }
 
-                if !.detail_open && !.has_plan {
-                    col {
-                        style: "gap-2"
-                        for e in .entries {
+                        scroll {
+                            style: scroll_body
                             col {
-                                style: entry_row_idle
+                                style: body_stack
                                 row {
-                                    style: "items-center justify-between gap-2"
-                                    text e.title { style: section_title }
-                                    text e.provider { style: caption_text }
+                                    style: "items-center justify-between gap-2 pb-1"
+                                    text "发现软件" { style: page_title }
+                                    text "首期支持 auto-pacs 用户级安装" { style: caption_text }
                                 }
-                                text e.summary { style: caption_text }
-                                text e.action_note { style: caption_text }
-                                row {
-                                    style: "items-center justify-between gap-2"
-                                    text e.id { style: caption_text }
-                                    button "查看详情" {
-                                        onclick: .SelectItem(e.id)
-                                        style: secondary_btn
+
+                                if .catalog_error != "" {
+                                    col {
+                                        style: callout_err
+                                        text "目录服务不可用：" + .catalog_error { style: err_text }
+                                        text "您仍可切换到“任务”或“已安装”查看本机状态。" { style: caption_text }
+                                    }
+                                }
+
+                                for e in .entries {
+                                    col {
+                                        style: if e.id == .selected_id { card_box_selected } else { card_box }
+                                        row {
+                                            style: "items-center justify-between gap-4"
+                                            row {
+                                                style: "items-center gap-3.5 flex-1"
+                                                if e.can_install {
+                                                    col {
+                                                        style: icon_tile_primary
+                                                        icon (name: "package", size: 20)
+                                                    }
+                                                } else {
+                                                    col {
+                                                        style: icon_tile_muted
+                                                        icon (name: "package", size: 20)
+                                                    }
+                                                }
+                                                col {
+                                                    style: "flex-1 gap-1"
+                                                    row {
+                                                        style: "items-center gap-2"
+                                                        text e.title { style: section_title }
+                                                        text "v" + e.version { style: pill_muted }
+                                                        if e.can_install {
+                                                            text e.provider { style: pill_primary }
+                                                        } else {
+                                                            text e.provider { style: pill_muted }
+                                                        }
+                                                    }
+                                                    text e.summary { style: caption_text }
+                                                    if e.can_install {
+                                                        text e.action_note { style: ok_text }
+                                                    } else {
+                                                        text e.action_note { style: warn_text }
+                                                    }
+                                                }
+                                            }
+                                            button "查看详情" {
+                                                onclick: .SelectItem(e.id)
+                                                style: secondary_btn
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if .session_ready && .catalog_error == "" && .entries.len() == 0 {
+                                    row {
+                                        style: callout_info
+                                        icon (name: "search", size: 15, style: "text-muted-foreground shrink-0")
+                                        text "未找到匹配的软件条目" { style: caption_text }
                                     }
                                 }
                             }
                         }
-                        if .session_ready && .catalog_error == "" && .entries.len() == 0 {
-                            text "未找到匹配的软件条目" { style: caption_text }
-                        }
                     }
                 }
-            }
 
-            if .active_tab == "tasks" {
-                col {
-                    style: "gap-2"
-                    text "任务列表（关闭窗口不终止已提交任务）" { style: section_title }
-                    if .tasks_error != "" {
-                        text "任务读取失败：" + .tasks_error { style: err_text }
-                    }
-                    for t in .tasks {
+                // ── Tasks Tab (04-tasks-light.jpg) ───────────────────────────
+                if .active_tab == "tasks" {
+                    row {
+                        style: section_bar
                         col {
-                            style: card_box
-                            row {
-                                style: "items-center justify-between gap-2"
-                                text t.task_id { style: section_title }
-                                text t.reconciled_label { style: caption_text }
-                            }
-                            text t.id { style: caption_text }
-                            text t.state { style: caption_text }
-                            text t.target_version { style: caption_text }
-                            if t.failure_message != "" {
-                                text t.failure_message { style: err_text }
-                            }
-                            if t.retryable {
+                            style: "gap-0.5 flex-1"
+                            text "任务列表" { style: page_title }
+                            text "关闭窗口不终止已提交任务，重开后自动与服务盘点对账" { style: caption_text }
+                        }
+                        button {
+                            onclick: .ReloadAll
+                            style: secondary_btn
+                            icon (name: "refresh-cw", size: 14)
+                            text "刷新状态" { style: "text-sm" }
+                        }
+                    }
+
+                    scroll {
+                        style: scroll_body
+                        col {
+                            style: body_stack
+                            if .tasks_error != "" {
                                 row {
-                                    style: "items-center gap-2"
-                                    button "重新预览重试" {
-                                        onclick: .RetryTask(t.task_id)
-                                        style: secondary_btn
+                                    style: callout_err
+                                    icon (name: "alert-triangle", size: 15, style: "text-destructive shrink-0")
+                                    text "任务读取失败：" + .tasks_error { style: err_text }
+                                }
+                            }
+                            for t in .tasks {
+                                col {
+                                    style: card_box
+                                    row {
+                                        style: "items-center justify-between gap-2"
+                                        row {
+                                            style: "items-center gap-2"
+                                            if t.verified {
+                                                icon (name: "check-circle", size: 16, style: "text-success shrink-0")
+                                            } else if t.failure_message != "" {
+                                                icon (name: "alert-triangle", size: 16, style: "text-destructive shrink-0")
+                                            } else {
+                                                icon (name: "alert-triangle", size: 16, style: "text-warning shrink-0")
+                                            }
+                                            text t.id { style: section_title }
+                                            text t.task_id { style: caption_text }
+                                        }
+                                        if t.verified {
+                                            text t.reconciled_label { style: pill_ok }
+                                        } else if t.failure_message != "" {
+                                            text t.reconciled_label { style: pill_err }
+                                        } else {
+                                            text t.reconciled_label { style: pill_warn }
+                                        }
                                     }
+                                    text "版本 " + t.target_version + " · 状态 " + t.state { style: caption_text }
+                                    if t.install_path != "" {
+                                        row {
+                                            style: "items-center gap-1.5"
+                                            icon (name: "folder", size: 13, style: "text-muted-foreground shrink-0")
+                                            text t.install_path { style: caption_text }
+                                        }
+                                    }
+                                    if t.failure_message != "" {
+                                        row {
+                                            style: callout_err
+                                            text t.failure_message { style: err_text }
+                                        }
+                                    }
+                                    if t.retryable {
+                                        row {
+                                            style: "items-center gap-2"
+                                            button {
+                                                onclick: .RetryTask(t.task_id)
+                                                style: secondary_btn
+                                                icon (name: "rotate-cw", size: 13)
+                                                text "重新预览重试" { style: "text-sm" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if .session_ready && .tasks_error == "" && .tasks.len() == 0 {
+                                row {
+                                    style: callout_info
+                                    icon (name: "list-checks", size: 15, style: "text-muted-foreground shrink-0")
+                                    text "暂无安装任务" { style: caption_text }
                                 }
                             }
                         }
                     }
-                    if .session_ready && .tasks_error == "" && .tasks.len() == 0 {
-                        text "暂无安装任务" { style: caption_text }
-                    }
                 }
-            }
 
-            if .active_tab == "installed" {
-                col {
-                    style: "gap-2"
-                    text "已安装应用（以服务盘点回读为准）" { style: section_title }
-                    if .inventory_error != "" {
-                        text "已安装清单读取失败：" + .inventory_error { style: err_text }
-                    }
-                    for inv in .inventory {
+                // ── Installed Tab (05-installed-dark.jpg) ────────────────────
+                if .active_tab == "installed" {
+                    row {
+                        style: section_bar
                         col {
-                            style: card_box
-                            row {
-                                style: "items-center justify-between gap-2"
-                                text inv.package_id { style: section_title }
-                                text inv.version { style: caption_text }
+                            style: "gap-0.5 flex-1"
+                            text "已安装应用" { style: page_title }
+                            text "以 AutoMan 服务盘点回读为准（首期仅展示受管清单）" { style: caption_text }
+                        }
+                        button {
+                            onclick: .ReloadAll
+                            style: secondary_btn
+                            icon (name: "refresh-cw", size: 14)
+                            text "刷新盘点" { style: "text-sm" }
+                        }
+                    }
+
+                    scroll {
+                        style: scroll_body
+                        col {
+                            style: body_stack
+                            if .inventory_error != "" {
+                                row {
+                                    style: callout_err
+                                    icon (name: "alert-triangle", size: 15, style: "text-destructive shrink-0")
+                                    text "已安装清单读取失败：" + .inventory_error { style: err_text }
+                                }
                             }
-                            text inv.provider { style: caption_text }
-                            text inv.scope { style: caption_text }
-                            if inv.install_path != "" {
-                                text inv.install_path { style: caption_text }
+                            for inv in .inventory {
+                                col {
+                                    style: card_box
+                                    row {
+                                        style: "items-center justify-between gap-3"
+                                        row {
+                                            style: "items-center gap-3 flex-1"
+                                            col {
+                                                style: icon_tile_primary
+                                                icon (name: "package", size: 18)
+                                            }
+                                            col {
+                                                style: "gap-0.5"
+                                                text inv.package_id { style: section_title }
+                                                text inv.source { style: caption_text }
+                                            }
+                                        }
+                                        text "v" + inv.version + " · 已核实" { style: pill_ok }
+                                    }
+                                    row {
+                                        style: "items-center gap-2"
+                                        text "来源: " + inv.provider { style: pill_muted }
+                                        text "范围: " + inv.scope { style: pill_muted }
+                                        text "归属: " + inv.ownership { style: pill_muted }
+                                    }
+                                    if inv.install_path != "" {
+                                        row {
+                                            style: "items-center gap-1.5"
+                                            icon (name: "folder", size: 13, style: "text-muted-foreground shrink-0")
+                                            text inv.install_path { style: caption_text }
+                                        }
+                                    }
+                                }
+                            }
+                            if .session_ready && .inventory_error == "" && .inventory.len() == 0 {
+                                row {
+                                    style: callout_info
+                                    icon (name: "hard-drive", size: 15, style: "text-muted-foreground shrink-0")
+                                    text "暂无已安装记录" { style: caption_text }
+                                }
                             }
                         }
                     }
-                    if .session_ready && .inventory_error == "" && .inventory.len() == 0 {
-                        text "暂无已安装记录" { style: caption_text }
-                    }
                 }
-            }
 
-            row {
-                style: "items-center justify-between gap-2 pt-2 border-t border-border"
-                text .tab_label + " · " + .status_message { style: caption_text }
-                if .catalog_revision != "" {
-                    text "目录修订: " + .catalog_revision { style: caption_text }
+                // ── Bottom Hairline Status Footer ────────────────────────────
+                row {
+                    style: "px-6 py-2.5 border-t border-border items-center justify-between gap-2 shrink-0"
+                    text .tab_label + " · " + .status_message { style: caption_text }
+                    if .catalog_revision != "" {
+                        text "目录修订: " + .catalog_revision { style: caption_text }
+                    }
                 }
             }
         }

@@ -31,6 +31,16 @@
 
 首期不提供未接通的打开、更新、卸载、取消和下载百分比。后续“打开”通过受管入口服务实现，更新页依据服务能力出现。AutoInput 的系统安装入口单列，不能把下载或解压等同于输入法注册完成。
 
+### 视觉设计基线（Nano Banana 3）
+
+| 界面 | 模式 | 设计稿 |
+|---|---|---|
+| 发现 | Light | [01-discover-light.jpg](mockups/01-discover-light.jpg) |
+| 软件详情 | Light | [02-detail-light.jpg](mockups/02-detail-light.jpg) |
+| 确认安装计划 | Light | [03-plan-confirm-light.jpg](mockups/03-plan-confirm-light.jpg) |
+| 任务与回读对账 | Light | [04-tasks-light.jpg](mockups/04-tasks-light.jpg) |
+| 已安装应用 | Dark | [05-installed-dark.jpg](mockups/05-installed-dark.jpg) |
+
 <a id="service"></a>
 ## 3. 安装服务与状态
 
