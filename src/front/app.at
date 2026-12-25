@@ -127,7 +127,10 @@ widget App {
         var has_featured bool = false
         var featured_id str = ""
         var featured_title str = ""
+        var featured_title_zh str = ""
         var featured_summary str = ""
+        var featured_icon str = "package"
+        var featured_category str = ""
         var featured_version str = ""
         var featured_provider str = ""
         var featured_can_install bool = false
@@ -139,7 +142,10 @@ widget App {
         var detail_open bool = false
         var has_selected bool = false
         var selected_title str = ""
+        var selected_title_zh str = ""
         var selected_summary str = ""
+        var selected_icon str = "package"
+        var selected_category str = ""
         var selected_provider str = ""
         var selected_package_id str = ""
         var selected_scope str = ""
@@ -194,7 +200,10 @@ widget App {
                     .has_featured = v.has_featured
                     .featured_id = v.featured_id
                     .featured_title = v.featured_title
+                    .featured_title_zh = v.featured_title_zh
                     .featured_summary = v.featured_summary
+                    .featured_icon = v.featured_icon
+                    .featured_category = v.featured_category
                     .featured_version = v.featured_version
                     .featured_provider = v.featured_provider
                     .featured_can_install = v.featured_can_install
@@ -250,7 +259,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -319,7 +331,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -330,7 +345,10 @@ widget App {
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
@@ -376,7 +394,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -403,7 +424,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -438,7 +462,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -466,7 +493,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -497,7 +527,10 @@ widget App {
             let v = store_select(.selected_id).wait
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
@@ -533,7 +566,10 @@ widget App {
             let v = store_select(.selected_id).wait
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
@@ -552,7 +588,10 @@ widget App {
             .detail_open = v.has_selected
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
@@ -585,7 +624,10 @@ widget App {
             .has_featured = v.has_featured
             .featured_id = v.featured_id
             .featured_title = v.featured_title
+            .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
+            .featured_icon = v.featured_icon
+            .featured_category = v.featured_category
             .featured_version = v.featured_version
             .featured_provider = v.featured_provider
             .featured_can_install = v.featured_can_install
@@ -596,7 +638,10 @@ widget App {
             .selected_id = v.selected_id
             .has_selected = v.has_selected
             .selected_title = v.selected_title
+            .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
+            .selected_icon = v.selected_icon
+            .selected_category = v.selected_category
             .selected_provider = v.selected_provider
             .selected_package_id = v.selected_package_id
             .selected_scope = v.selected_scope
@@ -637,7 +682,10 @@ widget App {
                 .detail_open = v.has_selected
                 .has_selected = v.has_selected
                 .selected_title = v.selected_title
+                .selected_title_zh = v.selected_title_zh
                 .selected_summary = v.selected_summary
+                .selected_icon = v.selected_icon
+                .selected_category = v.selected_category
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
                 .selected_scope = v.selected_scope
@@ -1088,17 +1136,34 @@ widget App {
                                             if .selected_can_install {
                                                 col {
                                                     style: icon_tile_primary
-                                                    icon (name: "package", size: 22)
+                                                    if .selected_icon == "globe" { icon (name: "globe", size: 22) }
+                                                    else if .selected_icon == "folder" { icon (name: "folder", size: 22) }
+                                                    else if .selected_icon == "file-code" { icon (name: "file-code", size: 22) }
+                                                    else if .selected_icon == "book-open" { icon (name: "book-open", size: 22) }
+                                                    else if .selected_icon == "keyboard" { icon (name: "keyboard", size: 22) }
+                                                    else if .selected_icon == "terminal" { icon (name: "terminal", size: 22) }
+                                                    else if .selected_icon == "compass" { icon (name: "compass", size: 22) }
+                                                    else { icon (name: "package", size: 22) }
                                                 }
                                             } else {
                                                 col {
                                                     style: icon_tile_muted
-                                                    icon (name: "package", size: 22)
+                                                    if .selected_icon == "globe" { icon (name: "globe", size: 22) }
+                                                    else if .selected_icon == "folder" { icon (name: "folder", size: 22) }
+                                                    else if .selected_icon == "file-code" { icon (name: "file-code", size: 22) }
+                                                    else if .selected_icon == "book-open" { icon (name: "book-open", size: 22) }
+                                                    else if .selected_icon == "keyboard" { icon (name: "keyboard", size: 22) }
+                                                    else if .selected_icon == "terminal" { icon (name: "terminal", size: 22) }
+                                                    else if .selected_icon == "compass" { icon (name: "compass", size: 22) }
+                                                    else { icon (name: "package", size: 22) }
                                                 }
                                             }
                                             col {
                                                 style: "gap-1 flex-1"
                                                 text .selected_title { style: hero_title }
+                                                if .selected_title_zh != "" && .selected_title_zh != .selected_title {
+                                                    text .selected_title_zh { style: caption_text }
+                                                }
                                                 if .selected_summary != "" {
                                                     text .selected_summary { style: caption_text }
                                                 }
@@ -1114,6 +1179,9 @@ widget App {
                                                     } else {
                                                         text "外部源 · 只读" { style: pill_muted }
                                                         text .selected_provider { style: pill_muted }
+                                                    }
+                                                    if .selected_category != "" {
+                                                        text .selected_category { style: pill_muted }
                                                     }
                                                 }
                                             }
@@ -1419,7 +1487,14 @@ widget App {
                                         }
                                         col {
                                             style: icon_tile_hero
-                                            icon (name: "compass", size: 28)
+                                            if .featured_icon == "globe" { icon (name: "globe", size: 28) }
+                                            else if .featured_icon == "folder" { icon (name: "folder", size: 28) }
+                                            else if .featured_icon == "file-code" { icon (name: "file-code", size: 28) }
+                                            else if .featured_icon == "book-open" { icon (name: "book-open", size: 28) }
+                                            else if .featured_icon == "keyboard" { icon (name: "keyboard", size: 28) }
+                                            else if .featured_icon == "terminal" { icon (name: "terminal", size: 28) }
+                                            else if .featured_icon == "compass" { icon (name: "compass", size: 28) }
+                                            else { icon (name: "package", size: 28) }
                                         }
                                     }
                                 }
@@ -1450,12 +1525,26 @@ widget App {
                                                 if e.can_install {
                                                     col {
                                                         style: icon_tile_primary
-                                                        icon (name: "package", size: 20)
+                                                        if e.icon == "globe" { icon (name: "globe", size: 20) }
+                                                        else if e.icon == "folder" { icon (name: "folder", size: 20) }
+                                                        else if e.icon == "file-code" { icon (name: "file-code", size: 20) }
+                                                        else if e.icon == "book-open" { icon (name: "book-open", size: 20) }
+                                                        else if e.icon == "keyboard" { icon (name: "keyboard", size: 20) }
+                                                        else if e.icon == "terminal" { icon (name: "terminal", size: 20) }
+                                                        else if e.icon == "compass" { icon (name: "compass", size: 20) }
+                                                        else { icon (name: "package", size: 20) }
                                                     }
                                                 } else {
                                                     col {
                                                         style: icon_tile_muted
-                                                        icon (name: "package", size: 20)
+                                                        if e.icon == "globe" { icon (name: "globe", size: 20) }
+                                                        else if e.icon == "folder" { icon (name: "folder", size: 20) }
+                                                        else if e.icon == "file-code" { icon (name: "file-code", size: 20) }
+                                                        else if e.icon == "book-open" { icon (name: "book-open", size: 20) }
+                                                        else if e.icon == "keyboard" { icon (name: "keyboard", size: 20) }
+                                                        else if e.icon == "terminal" { icon (name: "terminal", size: 20) }
+                                                        else if e.icon == "compass" { icon (name: "compass", size: 20) }
+                                                        else { icon (name: "package", size: 20) }
                                                     }
                                                 }
                                                 col {
@@ -1463,6 +1552,9 @@ widget App {
                                                     row {
                                                         style: "items-center gap-2"
                                                         text e.title { style: section_title }
+                                                        if e.category != "" {
+                                                            text e.category { style: pill_muted }
+                                                        }
                                                         if e.can_install {
                                                             text "官方签名" { style: pill_ok }
                                                         } else if e.availability == "unsupported" {
@@ -1470,6 +1562,9 @@ widget App {
                                                         } else {
                                                             text "外部源 · 只读" { style: pill_muted }
                                                         }
+                                                    }
+                                                    if e.title_zh != "" && e.title_zh != e.title {
+                                                        text e.title_zh { style: caption_text }
                                                     }
                                                     text e.summary { style: caption_text }
                                                 }

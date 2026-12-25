@@ -13,3 +13,10 @@ window: "1080x720"
 dep themes {
     path: "vendor/themes"
 }
+
+pacs {
+    id: "auto-store"
+    repository: "https://github.com/auto-stack/auto-store"
+    delivery: "user-zip"
+    keywords: ["store", "install", "商店", "软件中心"]
+}

@@ -5,7 +5,10 @@
 pub type CatalogEntry {
     id str
     title str
+    title_zh str
     summary str
+    icon str
+    category str
     item_kind str
     availability str
     provider str
@@ -88,7 +91,10 @@ pub type StoreView {
     has_featured bool
     featured_id str
     featured_title str
+    featured_title_zh str
     featured_summary str
+    featured_icon str
+    featured_category str
     featured_version str
     featured_provider str
     featured_can_install bool
@@ -96,7 +102,10 @@ pub type StoreView {
     featured_active_task_id str
     has_selected bool
     selected_title str
+    selected_title_zh str
     selected_summary str
+    selected_icon str
+    selected_category str
     selected_provider str
     selected_package_id str
     selected_scope str
@@ -158,7 +167,10 @@ fn missing_view(msg str) StoreView {
         has_featured: false,
         featured_id: "",
         featured_title: "",
+        featured_title_zh: "",
         featured_summary: "",
+        featured_icon: "package",
+        featured_category: "",
         featured_version: "",
         featured_provider: "",
         featured_can_install: false,
@@ -166,7 +178,10 @@ fn missing_view(msg str) StoreView {
         featured_active_task_id: "",
         has_selected: false,
         selected_title: "",
+        selected_title_zh: "",
         selected_summary: "",
+        selected_icon: "package",
+        selected_category: "",
         selected_provider: "",
         selected_package_id: "",
         selected_scope: "",

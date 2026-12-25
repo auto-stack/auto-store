@@ -258,7 +258,10 @@ pub fn send_http(
 pub struct CatalogEntryView {
     pub id: String,
     pub title: String,
+    pub title_zh: String,
     pub summary: String,
+    pub icon: String,
+    pub category: String,
     pub item_kind: String,
     pub availability: String,
     pub provider: String,
@@ -295,7 +298,10 @@ impl CatalogEntryView {
         let mut o = Value::object();
         o.insert("id", Value::Str(self.id.clone()));
         o.insert("title", Value::Str(self.title.clone()));
+        o.insert("title_zh", Value::Str(self.title_zh.clone()));
         o.insert("summary", Value::Str(self.summary.clone()));
+        o.insert("icon", Value::Str(self.icon.clone()));
+        o.insert("category", Value::Str(self.category.clone()));
         o.insert("item_kind", Value::Str(self.item_kind.clone()));
         o.insert("availability", Value::Str(self.availability.clone()));
         o.insert("provider", Value::Str(self.provider.clone()));
@@ -536,7 +542,15 @@ fn reason_suffix(reason: &str) -> String {
 fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
     let id = v.get_str("id").unwrap_or("").to_string();
     let title = v.get_str("title").unwrap_or(&id).to_string();
+    let title_zh = v.get_str("title_zh").unwrap_or("").to_string();
     let summary = v.get_str("summary").unwrap_or("").to_string();
+    let icon_raw = v.get_str("icon").unwrap_or("").trim();
+    let icon = if icon_raw.is_empty() {
+        "package".to_string()
+    } else {
+        icon_raw.to_string()
+    };
+    let category = v.get_str("category").unwrap_or("").to_string();
     let item_kind = v.get_str("item_kind").unwrap_or("").to_string();
     let availability = v.get_str("availability").unwrap_or("").to_string();
     let reason = v.get_str("reason").unwrap_or("").to_string();
@@ -591,7 +605,10 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
     CatalogEntryView {
         id,
         title,
+        title_zh,
         summary,
+        icon,
+        category,
         item_kind,
         availability,
         provider,
@@ -1968,8 +1985,24 @@ impl StoreClient {
             Value::Str(featured.map(|e| e.title.clone()).unwrap_or_default()),
         );
         out.insert(
+            "featured_title_zh",
+            Value::Str(featured.map(|e| e.title_zh.clone()).unwrap_or_default()),
+        );
+        out.insert(
             "featured_summary",
             Value::Str(featured.map(|e| e.summary.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_icon",
+            Value::Str(
+                featured
+                    .map(|e| e.icon.clone())
+                    .unwrap_or_else(|| "package".to_string()),
+            ),
+        );
+        out.insert(
+            "featured_category",
+            Value::Str(featured.map(|e| e.category.clone()).unwrap_or_default()),
         );
         out.insert(
             "featured_version",
@@ -2013,8 +2046,25 @@ impl StoreClient {
             Value::Str(selected.as_ref().map(|e| e.title.clone()).unwrap_or_default()),
         );
         out.insert(
+            "selected_title_zh",
+            Value::Str(selected.as_ref().map(|e| e.title_zh.clone()).unwrap_or_default()),
+        );
+        out.insert(
             "selected_summary",
             Value::Str(selected.as_ref().map(|e| e.summary.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_icon",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.icon.clone())
+                    .unwrap_or_else(|| "package".to_string()),
+            ),
+        );
+        out.insert(
+            "selected_category",
+            Value::Str(selected.as_ref().map(|e| e.category.clone()).unwrap_or_default()),
         );
         out.insert(
             "selected_provider",
@@ -2701,5 +2751,26 @@ mod tests {
         assert_eq!(res.get_bool("ok"), Some(false));
         assert_eq!(res.get_str("code"), Some("not_installed"));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn parse_catalog_entry_propagates_metadata_and_defaults_icon() {
+        let rich = crate::json::parse(
+            r#"{"id":"auto-explorer","title":"AutoExplorer","title_zh":"文件管理器","summary":"Dual-pane file manager","icon":"folder","category":"system","item_kind":"application","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"auto-explorer","scope":"user","version":"0.1.0"},"actions":["install"]}"#,
+        )
+        .unwrap();
+        let entry = parse_catalog_entry(&rich);
+        assert_eq!(entry.title_zh, "文件管理器");
+        assert_eq!(entry.icon, "folder");
+        assert_eq!(entry.category, "system");
+
+        let minimal = crate::json::parse(
+            r#"{"id":"legacy-app","title":"Legacy","summary":"No icon","item_kind":"application","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"legacy-app","scope":"user","version":"1.0.0"},"actions":["install"]}"#,
+        )
+        .unwrap();
+        let fallback = parse_catalog_entry(&minimal);
+        assert_eq!(fallback.title_zh, "");
+        assert_eq!(fallback.icon, "package");
+        assert_eq!(fallback.category, "");
     }
 }
