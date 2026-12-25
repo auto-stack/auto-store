@@ -275,6 +275,7 @@ pub struct CatalogEntryView {
     pub reason: String,
     pub can_install: bool,
     pub can_update: bool,
+    pub can_uninstall: bool,
     pub action_note: String,
     pub install_state: String,
     pub active_task_id: String,
@@ -320,6 +321,7 @@ impl CatalogEntryView {
         o.insert("reason", Value::Str(self.reason.clone()));
         o.insert("can_install", Value::Bool(self.can_install));
         o.insert("can_update", Value::Bool(self.can_update));
+        o.insert("can_uninstall", Value::Bool(self.can_uninstall));
         o.insert("action_note", Value::Str(self.action_note.clone()));
         o.insert("install_state", Value::Str(self.install_state.clone()));
         o.insert("active_task_id", Value::Str(self.active_task_id.clone()));
@@ -430,6 +432,9 @@ pub struct TaskView {
     pub failure_message: String,
     pub retryable: bool,
     pub recovered: bool,
+    pub progress_stage: String,
+    pub progress_percent: i64,
+    pub progress_label: String,
     pub reconciled_label: String,
     pub verified: bool,
 }
@@ -452,6 +457,9 @@ impl TaskView {
         o.insert("failure_message", Value::Str(self.failure_message.clone()));
         o.insert("retryable", Value::Bool(self.retryable));
         o.insert("recovered", Value::Bool(self.recovered));
+        o.insert("progress_stage", Value::Str(self.progress_stage.clone()));
+        o.insert("progress_percent", Value::Int(self.progress_percent));
+        o.insert("progress_label", Value::Str(self.progress_label.clone()));
         o.insert("reconciled_label", Value::Str(self.reconciled_label.clone()));
         o.insert("verified", Value::Bool(self.verified));
         o
@@ -628,6 +636,12 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         &version,
     );
 
+    let can_uninstall = provider == "auto-pacs"
+        && scope == "user"
+        && ownership == "managed"
+        && !installed_version.is_empty()
+        && actions.iter().any(|a| a == "uninstall");
+
     let install_state = if can_update {
         "update_available".to_string()
     } else if !installed_version.is_empty() {
@@ -658,6 +672,7 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         reason,
         can_install,
         can_update,
+        can_uninstall,
         action_note,
         install_state,
         active_task_id: String::new(),
@@ -730,6 +745,38 @@ fn parse_plan_view(v: &Value, from_retry_task: &str, current_ms: i64) -> PlanVie
     }
 }
 
+pub fn format_task_progress(
+    stage: &str,
+    downloaded_bytes: i64,
+    total_bytes: i64,
+    percent: Option<i64>,
+) -> String {
+    match stage {
+        "downloading" => {
+            let pct_text = percent
+                .filter(|p| (0..=100).contains(p))
+                .map(|p| format!(" {p}%"))
+                .unwrap_or_default();
+            if total_bytes > 0 {
+                format!(
+                    "下载中{pct_text} ({} / {})",
+                    format_bytes_label(Some(downloaded_bytes)),
+                    format_bytes_label(Some(total_bytes))
+                )
+            } else if downloaded_bytes > 0 {
+                format!("下载中{pct_text} ({})", format_bytes_label(Some(downloaded_bytes)))
+            } else {
+                format!("下载中{pct_text}")
+            }
+        }
+        "verifying" => "校验签名与摘要…".into(),
+        "extracting" => "解压中…".into(),
+        "activating" => "正在激活…".into(),
+        "checking_index" => "检查索引…".into(),
+        _ => String::new(),
+    }
+}
+
 fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
     let task_id = v.get_str("task_id").unwrap_or("").to_string();
     let plan_id = v.get_str("plan_id").unwrap_or("").to_string();
@@ -778,6 +825,26 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         .unwrap_or(false);
     let recovered = v.get_bool("recovered").unwrap_or(false);
 
+    let progress = v.get("progress").filter(|x| !x.is_null());
+    let progress_stage = progress
+        .and_then(|p| p.get_str("stage"))
+        .unwrap_or("")
+        .to_string();
+    let downloaded_bytes = progress
+        .and_then(|p| p.get_i64("downloaded_bytes"))
+        .unwrap_or(0);
+    let total_bytes = progress
+        .and_then(|p| p.get_i64("total_bytes"))
+        .unwrap_or(0);
+    let progress_percent_opt = progress.and_then(|p| p.get_i64("percent"));
+    let progress_percent = progress_percent_opt.unwrap_or(-1);
+    let progress_label = format_task_progress(
+        &progress_stage,
+        downloaded_bytes,
+        total_bytes,
+        progress_percent_opt,
+    );
+
     let (reconciled_label, verified) = reconcile_task_for_op(
         &op,
         &state,
@@ -805,6 +872,9 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         failure_message,
         retryable,
         recovered,
+        progress_stage,
+        progress_percent,
+        progress_label,
         reconciled_label,
         verified,
     }
@@ -820,6 +890,24 @@ pub fn reconcile_task_for_op(
     install_path: &str,
     inventory: &[InventoryEntryView],
 ) -> (String, bool) {
+    if op == "uninstall" {
+        return match state {
+            "succeeded" => {
+                let matched = inventory.iter().any(|item| {
+                    item.provider == provider
+                        && item.package_id == package_id
+                        && item.scope == scope
+                });
+                if !matched {
+                    ("卸载完成".into(), true)
+                } else {
+                    ("待核实".into(), false)
+                }
+            }
+            "failed" => ("卸载失败".into(), false),
+            _ => reconcile_task(state, provider, package_id, scope, version, install_path, inventory),
+        };
+    }
     let (label, verified) =
         reconcile_task(state, provider, package_id, scope, version, install_path, inventory);
     if op == "update" {
@@ -1377,7 +1465,7 @@ impl StoreClient {
     }
 
     fn plan_target_allowed(plan: &PlanView) -> bool {
-        (plan.op == "install" || plan.op == "update")
+        (plan.op == "install" || plan.op == "update" || plan.op == "uninstall")
             && plan.provider == "auto-pacs"
             && plan.scope == "user"
     }
@@ -1385,7 +1473,7 @@ impl StoreClient {
     fn plan_status_message(plan: &PlanView, is_retry: bool) -> String {
         if !Self::plan_target_allowed(plan) {
             return format!(
-                "仅允许 auto-pacs 用户级安装或更新（收到 op={} provider={} scope={}），已阻止提交",
+                "仅允许 auto-pacs 用户级安装、更新或卸载（收到 op={} provider={} scope={}），已阻止提交",
                 plan.op, plan.provider, plan.scope
             );
         }
@@ -1397,6 +1485,11 @@ impl StoreClient {
         }
         if is_retry {
             format!("已生成重试预览 {}（须再次确认后才会提交）", plan.plan_id)
+        } else if plan.op == "uninstall" {
+            format!(
+                "已生成卸载计划：{}（仅移除程序目录与启动器，保留所有用户数据；确认后提交）",
+                plan.plan_id
+            )
         } else if plan.op == "update" {
             format!("已生成更新计划：{}（确认后才会提交）", plan.plan_id)
         } else {
@@ -1414,12 +1507,13 @@ impl StoreClient {
         }
         let op = match op.trim() {
             "update" => "update",
+            "uninstall" => "uninstall",
             "install" => "install",
             other => {
                 return err_response(
                     400,
                     "invalid_argument",
-                    &format!("不支持的操作 `{other}`（仅支持 install 或 update）"),
+                    &format!("不支持的操作 `{other}`（仅支持 install、update 或 uninstall）"),
                 )
             }
         };
@@ -1429,15 +1523,27 @@ impl StoreClient {
         };
         let epoch = {
             let mut st = self.inner.lock().unwrap();
+            let managed_inv = st.inventory.iter().any(|inv| {
+                inv.provider == "auto-pacs"
+                    && inv.scope == "user"
+                    && inv.ownership == "managed"
+                    && inv.package_id == id
+            });
             if let Some(entry) = st.entries.iter().find(|e| e.id == id) {
-                let allowed = if op == "update" {
-                    entry.can_update
-                } else {
-                    entry.can_install
+                let allowed = match op {
+                    "update" => entry.can_update,
+                    "uninstall" => entry.can_uninstall || managed_inv,
+                    _ => entry.can_install,
                 };
                 if !allowed {
                     return err_response(403, "unsupported_action", &entry.action_note);
                 }
+            } else if op == "uninstall" && !managed_inv {
+                return err_response(
+                    404,
+                    "not_installed",
+                    &format!("应用 {id} 尚未作为受管 AutoPacs 应用安装，无法卸载"),
+                );
             }
             st.active_plan = None;
             st.plan_epoch += 1;
@@ -2152,6 +2258,8 @@ impl StoreClient {
                 if let Some(t) = latest_active {
                     view.install_state = if t.op == "update" {
                         "updating".into()
+                    } else if t.op == "uninstall" {
+                        "uninstalling".into()
                     } else {
                         "installing".into()
                     };
@@ -2169,6 +2277,10 @@ impl StoreClient {
                         && !view.installed_version.is_empty()
                         && view.version != view.installed_version;
                     view.can_update = has_update;
+                    view.can_uninstall = managed
+                        && view.provider == "auto-pacs"
+                        && view.scope == "user"
+                        && (view.actions.iter().any(|a| a == "uninstall") || inv_match.is_some());
                     view.install_state = if has_update {
                         "update_available".into()
                     } else {
@@ -2280,10 +2392,18 @@ impl StoreClient {
             String::new()
         };
         let active_task_summary = if active_tasks_count == 1 {
-            if active_tasks[0].op == "update" {
-                format!("正在更新 {}…", active_tasks[0].id)
+            let t = active_tasks[0];
+            let base = if t.op == "update" {
+                format!("正在更新 {}", t.id)
+            } else if t.op == "uninstall" {
+                format!("正在卸载 {}", t.id)
             } else {
-                format!("正在安装 {}…", active_tasks[0].id)
+                format!("正在安装 {}", t.id)
+            };
+            if t.progress_label.is_empty() {
+                format!("{base}…")
+            } else {
+                format!("{base} · {}", t.progress_label)
             }
         } else if active_tasks_count > 1 {
             format!("正在执行 {active_tasks_count} 项任务…")
@@ -2454,6 +2574,10 @@ impl StoreClient {
         out.insert(
             "selected_can_update",
             Value::Bool(selected.as_ref().map(|e| e.can_update).unwrap_or(false)),
+        );
+        out.insert(
+            "selected_can_uninstall",
+            Value::Bool(selected.as_ref().map(|e| e.can_uninstall).unwrap_or(false)),
         );
         out.insert(
             "selected_installed_version",
@@ -3240,6 +3364,96 @@ mod tests {
         assert_eq!(
             v2.get_str("status_message"),
             Some("已回滚 auto-scape 至 v1.0.0 · 重启打开该版本")
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn task_progress_formats_bytes_percent_and_stage_label() {
+        let raw = crate::json::parse(
+            r#"{"task_id":"t-dl","plan_id":"p-1","id":"demo","op":"install","state":"running","target":{"provider":"auto-pacs","package_id":"demo","scope":"user","source":"stable"},"progress":{"stage":"downloading","downloaded_bytes":524288,"total_bytes":1048576,"percent":50}}"#,
+        )
+        .unwrap();
+        let tv = parse_task_view(&raw, &[]);
+        assert_eq!(tv.progress_stage, "downloading");
+        assert_eq!(tv.progress_percent, 50);
+        assert_eq!(tv.progress_label, "下载中 50% (512.0 KiB / 1.0 MiB)");
+        assert_eq!(format_task_progress("verifying", 0, 0, Some(92)), "校验签名与摘要…");
+        assert_eq!(format_task_progress("extracting", 0, 0, Some(95)), "解压中…");
+        assert_eq!(format_task_progress("activating", 0, 0, Some(98)), "正在激活…");
+        assert_eq!(format_task_progress("checking_index", 0, 0, None), "检查索引…");
+    }
+
+    #[test]
+    fn uninstall_plan_requires_confirm_and_reconciles_absent_inventory() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let responses = [
+                r#"{"interface":"auto.install/1","schema_version":1,"status":"ok"}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","catalog_revision":"r1","provider":"nix","query":"","entries":[{"id":"auto-scape","title":"AutoScape","summary":"Browser","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"1.0.0"},"installed":{"version":"1.0.0","ownership":"managed"},"actions":["uninstall"],"availability":"supported"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","state_token":"st-1","entries":[{"provider":"auto-pacs","package_id":"auto-scape","source":"stable","scope":"user","version":"1.0.0","ownership":"managed","install_path":"/tmp/auto-scape"}]}"#.to_string(),
+                r#"{"schema_version":1,"interface":"auto.install/1","tasks":[]}"#.to_string(),
+                format!(
+                    r#"{{"plan_id":"p-un","id":"auto-scape","title":"AutoScape","op":"uninstall","target":{{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","source":"stable"}},"catalog_revision":"r1","current_version":"1.0.0","target_version":"1.0.0","install_path":"/tmp/auto-scape","requires_elevation":false,"expires_at_ms":{}}}"#,
+                    now_ms() + 60_000
+                ),
+            ];
+            for body in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let client = StoreClient::new(Config {
+            service_url: format!("http://127.0.0.1:{port}"),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(5),
+        });
+        let v0 = client.reload_all();
+        assert_eq!(
+            v0.get_array("entries").unwrap()[0].get_bool("can_uninstall"),
+            Some(true)
+        );
+        let plan = client.request_plan_for_op("auto-scape", "uninstall");
+        assert_eq!(plan.get_bool("ok"), Some(true));
+        let view = client.view();
+        assert_eq!(view.get_bool("has_plan"), Some(true));
+        assert_eq!(view.get_str("plan_op"), Some("uninstall"));
+        assert_eq!(view.get_bool("plan_can_confirm"), Some(true));
+        assert_eq!(view.get_i64("upstream_submit_calls"), Some(0));
+        assert!(view
+            .get_str("status_message")
+            .unwrap()
+            .contains("保留所有用户数据"));
+
+        let present = vec![InventoryEntryView {
+            provider: "auto-pacs".into(),
+            package_id: "auto-scape".into(),
+            source: "stable".into(),
+            scope: "user".into(),
+            version: "1.0.0".into(),
+            previous_version: String::new(),
+            ownership: "managed".into(),
+            install_path: "/tmp/auto-scape".into(),
+        }];
+        assert_eq!(
+            reconcile_task_for_op("uninstall", "succeeded", "auto-pacs", "auto-scape", "user", "1.0.0", "/tmp/auto-scape", &present),
+            ("待核实".into(), false)
+        );
+        assert_eq!(
+            reconcile_task_for_op("uninstall", "succeeded", "auto-pacs", "auto-scape", "user", "1.0.0", "/tmp/auto-scape", &[]),
+            ("卸载完成".into(), true)
+        );
+        assert_eq!(
+            reconcile_task_for_op("uninstall", "failed", "auto-pacs", "auto-scape", "user", "1.0.0", "/tmp/auto-scape", &present),
+            ("卸载失败".into(), false)
         );
         handle.join().unwrap();
     }

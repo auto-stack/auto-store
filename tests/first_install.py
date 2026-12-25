@@ -1198,10 +1198,61 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 stop_proc(b)
                 stop_proc(host)
 
+    def v08_uninstall_progress_integration() -> str:
+        with tempfile.TemporaryDirectory(prefix="store003-int-v08-") as tmp:
+            root = Path(tmp)
+            host, port, state, localappdata, _, _ = start_real_host(root)
+            b, u = start_bridge(bridge_bin, f"http://127.0.0.1:{port}", owner)
+            try:
+                # 1. Install store-demo-a
+                http_json(u, "GET", "/api/store/reload")
+                _, qi = http_json(u, "POST", "/api/store/quick-install", {"id": "store-demo-a"})
+                assert qi["ok"] is True, qi
+                ta = wait_task_done(u, qi["task_id"])
+                assert ta["state"] == "succeeded", ta
+
+                app_dir = Path(ta["install_path"])
+                assert app_dir.is_dir(), f"missing app dir {app_dir}"
+                launcher_path = localappdata / "auto" / "bin" / exe_name("store-demo-a")
+                assert launcher_path.is_file(), f"missing launcher {launcher_path}"
+
+                # 2. Place user data file outside apps/<id>
+                user_data = localappdata / "user-data" / "store-demo-a-notes.txt"
+                user_data.parent.mkdir(parents=True, exist_ok=True)
+                user_data.write_text("keep-my-data", encoding="utf-8")
+
+                # 3. Refresh bridge view after task completion, then two-step uninstall plan + confirm
+                _, pre = http_json(u, "GET", "/api/store/reload")
+                submits_before = pre["upstream_submit_calls"]
+                _, p = http_json(u, "POST", "/api/store/plan-uninstall", {"id": "store-demo-a"})
+                assert p["ok"] is True and p["has_plan"] is True and p["plan_op"] == "uninstall", p
+                assert p["plan_can_confirm"] is True and p["upstream_submit_calls"] == submits_before, p
+                _, sub = http_json(u, "POST", "/api/store/submit", {"plan_id": p["plan_id"]})
+                assert sub["ok"] is True, sub
+                tu = wait_task_done(u, sub["task_id"])
+                assert tu["state"] == "succeeded", tu
+
+                # 4. Verify app dir & launcher removed, user data preserved, and inventory clean
+                assert not app_dir.exists(), f"app dir still exists: {app_dir}"
+                assert not launcher_path.exists(), f"launcher still exists: {launcher_path}"
+                assert user_data.read_text(encoding="utf-8") == "keep-my-data"
+
+                _, vr = http_json(u, "GET", "/api/store/reload")
+                inv_ids = [e["package_id"] for e in vr["inventory"]]
+                assert "store-demo-a" not in inv_ids, inv_ids
+                tasks_by_id = {t["task_id"]: t for t in vr["tasks"]}
+                assert tasks_by_id[sub["task_id"]]["reconciled_label"] == "卸载完成", tasks_by_id[sub["task_id"]]
+                assert tasks_by_id[sub["task_id"]]["verified"] is True
+                return f"uninstall task={sub['task_id']} removed app+launcher and preserved user data"
+            finally:
+                stop_proc(b)
+                stop_proc(host)
+
     run_case(results, "V-01-integration", v01_integration)
     run_case(results, "V-04-integration", v04_integration)
     run_case(results, "V-05-integration", v05_integration)
     run_case(results, "V-07-update-rollback-integration", v07_update_and_rollback_integration)
+    run_case(results, "V-08-uninstall-progress-integration", v08_uninstall_progress_integration)
     if sys.platform != "win32":
         status = "not_run" if args.allow_linux_v06_defer else "fail"
         why = "official stable AutoPacs index currently publishes windows/x86_64 only. Run on Windows x64: pwsh -NoProfile -File tests/first-install.ps1 -Mode Integration"

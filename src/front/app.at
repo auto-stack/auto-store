@@ -8,7 +8,7 @@
 // - No unimplemented open/update/uninstall/cancel/percentage controls
 // - Checked AV profile notes: no `enum`, no helper fn calls in `view` bindings, avoid `task` as loop var.
 
-use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_quick_install, store_quick_update, store_update_all, store_rollback, store_submit, store_retry, store_launch, CatalogEntry, InventoryEntry, TaskEntry, StoreView
+use back.api: store_reload, store_poll, store_search, store_filter, store_select, store_cancel_plan, store_plan, store_plan_uninstall, store_quick_install, store_quick_update, store_update_all, store_rollback, store_submit, store_retry, store_launch, CatalogEntry, InventoryEntry, TaskEntry, StoreView
 use themes.themes: Auto
 
 style nav_btn_active = "w-full px-3 py-2 rounded-lg border-0 flex items-center justify-between gap-2 bg-primary/10 text-primary text-sm font-medium"
@@ -43,6 +43,12 @@ style callout_info = "p-3.5 rounded-lg border border-border bg-muted items-cente
 style icon_tile_primary = "w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0"
 style icon_tile_muted = "w-11 h-11 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0"
 style icon_tile_hero = "w-16 h-16 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center shrink-0"
+style progress_track = "w-full h-2 rounded-full bg-muted overflow-hidden"
+style progress_fill_15 = "w-1/6 h-full rounded-full bg-primary"
+style progress_fill_35 = "w-1/3 h-full rounded-full bg-primary"
+style progress_fill_60 = "w-3/5 h-full rounded-full bg-primary"
+style progress_fill_80 = "w-4/5 h-full rounded-full bg-primary"
+style progress_fill_95 = "w-11/12 h-full rounded-full bg-primary"
 style caption_text = "text-xs text-muted-foreground"
 style section_title = "text-sm font-semibold text-foreground"
 style page_title = "text-lg font-bold text-foreground"
@@ -89,6 +95,7 @@ widget App {
         BackToDiscover,
         ToggleTechDetails,
         RequestPlan,
+        RequestUninstall(str),
         ConfirmInstall,
         CancelPlan,
         RetryTask(str),
@@ -161,6 +168,7 @@ widget App {
         var selected_version str = ""
         var selected_can_install bool = false
         var selected_can_update bool = false
+        var selected_can_uninstall bool = false
         var selected_installed_version str = ""
         var selected_previous_version str = ""
         var selected_action_note str = ""
@@ -230,6 +238,7 @@ widget App {
                     .featured_install_state = v.featured_install_state
                     .featured_active_task_id = v.featured_active_task_id
                     .selected_can_update = v.selected_can_update
+                    .selected_can_uninstall = v.selected_can_uninstall
                     .selected_installed_version = v.selected_installed_version
                     .selected_previous_version = v.selected_previous_version
                     .selected_install_state = v.selected_install_state
@@ -393,6 +402,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -592,6 +602,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -634,6 +645,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -659,6 +671,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -718,6 +731,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -792,6 +806,7 @@ widget App {
             .selected_version = v.selected_version
             .selected_can_install = v.selected_can_install
             .selected_can_update = v.selected_can_update
+            .selected_can_uninstall = v.selected_can_uninstall
             .selected_installed_version = v.selected_installed_version
             .selected_previous_version = v.selected_previous_version
             .selected_action_note = v.selected_action_note
@@ -945,12 +960,14 @@ widget App {
                 let v = store_plan(.selected_id).wait
                 .has_plan = v.has_plan
                 .plan_id = v.plan_id
+                .plan_op = v.plan_op
                 .plan_target_id = v.plan_target_id
                 .plan_title = v.plan_title
                 .plan_provider = v.plan_provider
                 .plan_source = v.plan_source
                 .plan_catalog_revision = v.plan_catalog_revision
                 .plan_version = v.plan_version
+                .plan_current_version = v.plan_current_version
                 .plan_install_path = v.plan_install_path
                 .plan_size_label = v.plan_size_label
                 .plan_requires_elevation = v.plan_requires_elevation
@@ -958,6 +975,33 @@ widget App {
                 .plan_can_confirm = v.plan_can_confirm
                 .status_message = v.status_message
             }
+        }
+        .RequestUninstall(id) -> {
+            let v = store_plan_uninstall(id).wait
+            if v.has_plan {
+                .active_tab = "discover"
+                .tab_label = "发现"
+                .detail_open = true
+            }
+            .selected_id = v.selected_id
+            .has_selected = v.has_selected
+            .selected_can_uninstall = v.selected_can_uninstall
+            .has_plan = v.has_plan
+            .plan_id = v.plan_id
+            .plan_op = v.plan_op
+            .plan_target_id = v.plan_target_id
+            .plan_title = v.plan_title
+            .plan_provider = v.plan_provider
+            .plan_source = v.plan_source
+            .plan_catalog_revision = v.plan_catalog_revision
+            .plan_version = v.plan_version
+            .plan_current_version = v.plan_current_version
+            .plan_install_path = v.plan_install_path
+            .plan_size_label = v.plan_size_label
+            .plan_requires_elevation = v.plan_requires_elevation
+            .plan_expired = v.plan_expired
+            .plan_can_confirm = v.plan_can_confirm
+            .status_message = v.status_message
         }
         .ConfirmInstall -> {
             if .has_plan && .plan_can_confirm && .plan_id != "" {
@@ -1256,7 +1300,9 @@ widget App {
                                         }
                                         col {
                                             style: "gap-0.5 flex-1"
-                                            if .plan_op == "update" {
+                                            if .plan_op == "uninstall" {
+                                                text "确认卸载计划" { style: page_title }
+                                            } else if .plan_op == "update" {
                                                 text "确认更新计划" { style: page_title }
                                             } else {
                                                 text "确认安装计划" { style: page_title }
@@ -1327,6 +1373,16 @@ widget App {
                                             icon (name: "alert-triangle", size: 16, style: "text-destructive shrink-0")
                                             text "计划已过期，请点击“重新预览”或返回重新获取安装计划。" { style: err_text }
                                         }
+                                    } else if .plan_op == "uninstall" {
+                                        row {
+                                            style: callout_info
+                                            icon (name: "shield-check", size: 16, style: "text-primary shrink-0")
+                                            col {
+                                                style: "gap-0.5 flex-1"
+                                                text "数据安全：仅移除程序目录与启动器，保留所有用户数据" { style: value_text }
+                                                text "用户文档与应用配置位于受管程序目录之外，卸载不会删除这些文件。" { style: caption_text }
+                                            }
+                                        }
                                     } else {
                                         row {
                                             style: callout_ok
@@ -1346,7 +1402,9 @@ widget App {
                                                 onclick: .ConfirmInstall
                                                 style: primary_btn
                                                 icon (name: "check", size: 14)
-                                                if .plan_op == "update" {
+                                                if .plan_op == "uninstall" {
+                                                    text "确认卸载" { style: "text-sm font-medium" }
+                                                } else if .plan_op == "update" {
                                                     text "确认更新" { style: "text-sm font-medium" }
                                                 } else {
                                                     text "确认安装" { style: "text-sm font-medium" }
@@ -1464,6 +1522,12 @@ widget App {
                                                         icon (name: "external-link", size: 14)
                                                         text "打开" { style: "text-sm" }
                                                     }
+                                                    button {
+                                                        onclick: .RequestUninstall(.selected_package_id)
+                                                        style: secondary_btn
+                                                        icon (name: "trash-2", size: 13)
+                                                        text "卸载" { style: "text-sm" }
+                                                    }
                                                 }
                                             } else if .selected_install_state == "updating" {
                                                 text "更新中…" { style: pill_primary }
@@ -1487,6 +1551,12 @@ widget App {
                                                             icon (name: "rotate-ccw", size: 13)
                                                             text "回滚 v" + .selected_previous_version { style: "text-xs" }
                                                         }
+                                                    }
+                                                    button {
+                                                        onclick: .RequestUninstall(.selected_package_id)
+                                                        style: secondary_btn
+                                                        icon (name: "trash-2", size: 13)
+                                                        text "卸载" { style: "text-sm" }
                                                     }
                                                 }
                                             } else if .selected_install_state == "installing" {
@@ -2053,6 +2123,28 @@ widget App {
                                         }
                                     }
                                     text "版本 " + t.target_version + " · 状态 " + t.state { style: caption_text }
+                                    if t.progress_label != "" {
+                                        col {
+                                            style: "gap-1.5"
+                                            text t.progress_label { style: ok_text }
+                                            if t.progress_percent >= 0 {
+                                                row {
+                                                    style: progress_track
+                                                    if t.progress_percent >= 90 {
+                                                        col { style: progress_fill_95 }
+                                                    } else if t.progress_percent >= 75 {
+                                                        col { style: progress_fill_80 }
+                                                    } else if t.progress_percent >= 50 {
+                                                        col { style: progress_fill_60 }
+                                                    } else if t.progress_percent >= 25 {
+                                                        col { style: progress_fill_35 }
+                                                    } else {
+                                                        col { style: progress_fill_15 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     if t.install_path != "" {
                                         row {
                                             style: "items-center gap-1.5"
@@ -2161,6 +2253,12 @@ widget App {
                                                     style: primary_btn
                                                     icon (name: "external-link", size: 13)
                                                     text "打开" { style: "text-sm font-medium" }
+                                                }
+                                                button {
+                                                    onclick: .RequestUninstall(inv.package_id)
+                                                    style: secondary_btn
+                                                    icon (name: "trash-2", size: 13)
+                                                    text "卸载" { style: "text-sm" }
                                                 }
                                             }
                                         }

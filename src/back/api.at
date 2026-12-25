@@ -22,6 +22,7 @@ pub type CatalogEntry {
     reason str
     can_install bool
     can_update bool
+    can_uninstall bool
     action_note str
     install_state str
     active_task_id str
@@ -54,6 +55,9 @@ pub type TaskEntry {
     failure_message str
     retryable bool
     recovered bool
+    progress_stage str
+    progress_percent int
+    progress_label str
     reconciled_label str
     verified bool
 }
@@ -121,6 +125,7 @@ pub type StoreView {
     selected_version str
     selected_can_install bool
     selected_can_update bool
+    selected_can_uninstall bool
     selected_installed_version str
     selected_previous_version str
     selected_action_note str
@@ -208,6 +213,7 @@ fn missing_view(msg str) StoreView {
         selected_version: "",
         selected_can_install: false,
         selected_can_update: false,
+        selected_can_uninstall: false,
         selected_installed_version: "",
         selected_previous_version: "",
         selected_action_note: "",
@@ -269,6 +275,11 @@ pub fn store_cancel_plan() StoreView {
 
 #[api(method = "POST", path = "/api/store/plan")]
 pub fn store_plan(id str) StoreView {
+    return missing_view("未连接安装服务，零写入")
+}
+
+#[api(method = "POST", path = "/api/store/plan-uninstall")]
+pub fn store_plan_uninstall(id str) StoreView {
     return missing_view("未连接安装服务，零写入")
 }
 
