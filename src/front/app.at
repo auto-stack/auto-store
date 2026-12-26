@@ -18,7 +18,7 @@ style filter_pill_idle = "h-7 w-auto px-3 rounded-full border border-border bg-m
 style primary_btn = "h-9 w-auto px-3.5 rounded-lg border border-primary bg-primary text-primary-foreground text-sm font-medium flex items-center gap-1.5 hover:bg-primary/90"
 style secondary_btn = "h-9 w-auto px-3 rounded-lg border border-border bg-card text-foreground text-sm flex items-center gap-1.5 hover:bg-muted"
 style full_compact_btn = "w-full h-8 px-3 rounded-lg border border-border bg-card text-foreground text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-muted"
-style theme_pill_btn = "h-7 w-auto px-2.5 rounded-lg border border-border bg-muted text-foreground text-xs flex items-center gap-1 shrink-0 hover:bg-accent"
+style icon_ghost_btn = "h-7 w-7 rounded-lg border-0 bg-transparent text-muted-foreground flex items-center justify-center shrink-0 hover:bg-sidebar-accent hover:text-foreground"
 style disabled_btn = "h-8 w-auto px-2.5 rounded-lg border border-border bg-muted text-muted-foreground text-xs flex items-center gap-1 shrink-0"
 style link_btn = "h-7 w-auto px-2 rounded-md border-0 bg-transparent text-primary text-xs font-medium flex items-center gap-1 hover:bg-primary/10"
 style clear_btn = "h-6 w-6 rounded-md border-0 bg-transparent text-muted-foreground flex items-center justify-center hover:text-foreground hover:bg-muted"
@@ -252,6 +252,10 @@ widget App {
                 .filter_installable_label = v.filter_installable_label
                 .filter_installed_label = v.filter_installed_label
                 .filter_other_label = v.filter_other_label
+                .cat_all_label = v.cat_all_label
+                .cat_browser_label = v.cat_browser_label
+                .cat_editor_label = v.cat_editor_label
+                .cat_system_label = v.cat_system_label
                 .has_featured = v.has_featured
                 .featured_id = v.featured_id
                 .featured_title = v.featured_title
@@ -1496,37 +1500,30 @@ widget App {
                     }
 
                     col {
-                        style: "p-3 rounded-xl border border-border bg-card gap-2"
-                        row {
-                            style: "items-center gap-1.5"
-                            if .session_ready {
-                                icon (name: "check-circle", size: 13, style: "text-success shrink-0")
-                                text .session_badge_text { style: ok_text }
-                            } else {
-                                icon (name: "alert-triangle", size: 13, style: "text-warning shrink-0")
-                                text .session_badge_text { style: warn_text }
-                            }
-                        }
+                        style: "pt-3 border-t border-border px-1 gap-2.5"
                         row {
                             style: "items-center justify-between gap-2"
-                            if .host_platform != "" {
-                                text .host_platform { style: caption_text }
-                            } else {
-                                text "AutoOS" { style: caption_text }
+                            row {
+                                style: "items-center gap-1.5 shrink-0"
+                                if .session_ready {
+                                    icon (name: "check-circle", size: 13, style: "text-success shrink-0")
+                                    text "已连接" { style: ok_text }
+                                } else {
+                                    icon (name: "alert-triangle", size: 13, style: "text-warning shrink-0")
+                                    text .session_badge_text { style: warn_text }
+                                }
                             }
                             if .dark_mode {
                                 button {
                                     onclick: .ToggleDark
-                                    style: theme_pill_btn
-                                    icon (name: "sun", size: 12)
-                                    text "浅色" { style: "text-xs" }
+                                    style: icon_ghost_btn
+                                    icon (name: "sun", size: 14)
                                 }
                             } else {
                                 button {
                                     onclick: .ToggleDark
-                                    style: theme_pill_btn
-                                    icon (name: "moon", size: 12)
-                                    text "深色" { style: "text-xs" }
+                                    style: icon_ghost_btn
+                                    icon (name: "moon", size: 14)
                                 }
                             }
                         }

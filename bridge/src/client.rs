@@ -1183,6 +1183,7 @@ fn err_response(http_status: u16, code: &str, message: &str) -> Value {
 }
 
 impl StoreClient {
+    #[cfg(test)]
     pub fn new(config: Config) -> Self {
         Self::new_with_base(config, String::new())
     }
