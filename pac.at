@@ -18,5 +18,6 @@ pacs {
     id: "auto-store"
     repository: "https://github.com/auto-stack/auto-store"
     delivery: "user-zip"
+    release_notes: "支持自动检查更新、增量差分升级、一键回滚、保数据卸载、分类筛选与实时下载进度"
     keywords: ["store", "install", "商店", "软件中心"]
 }

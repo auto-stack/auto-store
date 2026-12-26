@@ -1,7 +1,7 @@
 # PLAN-003：自动检查更新与一键更新体验
 
-- **状态**：已立项（Stage 1 实施）
-- **日期**：2026-12-25
+- **状态**：已完成（含 Stage 1 更新/回滚、Stage 2/3 增量省流反馈、保数据卸载、启动自动加载、品牌 SVG 图标、分类筛选、更新日志与运行中自更新演练）
+- **日期**：2026-12-26
 - **路线对齐**：[auto-store-roadmap.md](../roadmaps/auto-store-roadmap.md)
 - **关联计划**：
   - [AutoMan 011：版本化原子更新、回滚与文件级增量更新](../../../auto-man/docs/plans/011-versioned-update-and-incremental.md)
