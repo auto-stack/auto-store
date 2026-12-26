@@ -38,6 +38,24 @@ function copyThemesDir(srcDir, dstDir) {
   }
 }
 
+function copyTreeNoSymlinks(srcDir, dstDir, label) {
+  if (!existsSync(srcDir)) throw new Error(`missing ${label} directory: ${srcDir}`);
+  mkdirSync(dstDir, { recursive: true });
+  for (const name of readdirSync(srcDir)) {
+    const src = join(srcDir, name);
+    const dst = join(dstDir, name);
+    const stat = lstatSync(src);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`symlink is not allowed in ${label}: ${src}`);
+    }
+    if (stat.isDirectory()) {
+      copyTreeNoSymlinks(src, dst, label);
+    } else if (stat.isFile()) {
+      cpSync(src, dst);
+    }
+  }
+}
+
 export function packageAutoStoreLinux({
   outputDir,
   commit,
@@ -82,6 +100,7 @@ export function packageAutoStoreLinux({
     cpSync(join(repoRoot, "src", "front", "app.at"), join(inputDir, "src", "front", "app.at"));
     cpSync(join(repoRoot, "src", "back", "api.at"), join(inputDir, "src", "back", "api.at"));
     copyThemesDir(join(repoRoot, "vendor", "themes"), join(inputDir, "vendor", "themes"));
+    copyTreeNoSymlinks(join(repoRoot, "assets", "icons"), join(inputDir, "assets", "icons"), "assets/icons");
     cpSync(effectivePac, join(inputDir, "pac.at"));
 
     return packagePayload({

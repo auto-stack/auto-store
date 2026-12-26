@@ -49,13 +49,15 @@ jobs:
           STAGE="${RUNNER_TEMP}/auto-store-ci-stage"
           DIST="${RUNNER_TEMP}/dist"
           rm -rf "${STAGE}" "${DIST}"
-          mkdir -p "${STAGE}/src/front" "${STAGE}/src/back" "${STAGE}/vendor/themes" "${DIST}"
+          mkdir -p "${STAGE}/src/front" "${STAGE}/src/back" "${STAGE}/vendor/themes" "${STAGE}/assets/icons/light" "${STAGE}/assets/icons/dark" "${DIST}"
           cp bridge/target/release/auto-store "${STAGE}/"
           cp bridge/target/release/auto-store-bridge "${STAGE}/"
           cp pac.at "${STAGE}/"
           cp src/front/app.at "${STAGE}/src/front/"
           cp src/back/api.at "${STAGE}/src/back/"
           cp vendor/themes/* "${STAGE}/vendor/themes/"
+          cp assets/icons/light/* "${STAGE}/assets/icons/light/"
+          cp assets/icons/dark/* "${STAGE}/assets/icons/dark/"
           chmod +x "${STAGE}/auto-store" "${STAGE}/auto-store-bridge"
           ASSET="auto-store-ci-bins-${TAG}-${{ matrix.os_label }}-${{ matrix.arch }}.tar.gz"
           tar -czf "${DIST}/${ASSET}" -C "${STAGE}" .
@@ -74,6 +76,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'src/front') | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'src/back') | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $stage 'vendor/themes') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'assets/icons/light') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'assets/icons/dark') | Out-Null
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item -LiteralPath 'bridge/target/release/auto-store.exe' -Destination $stage
           Copy-Item -LiteralPath 'bridge/target/release/auto-store-bridge.exe' -Destination $stage
@@ -81,6 +85,8 @@ jobs:
           Copy-Item -LiteralPath 'src/front/app.at' -Destination (Join-Path $stage 'src/front/')
           Copy-Item -LiteralPath 'src/back/api.at' -Destination (Join-Path $stage 'src/back/')
           Get-ChildItem -LiteralPath 'vendor/themes' -File | Copy-Item -Destination (Join-Path $stage 'vendor/themes/')
+          Get-ChildItem -LiteralPath 'assets/icons/light' -File | Copy-Item -Destination (Join-Path $stage 'assets/icons/light/')
+          Get-ChildItem -LiteralPath 'assets/icons/dark' -File | Copy-Item -Destination (Join-Path $stage 'assets/icons/dark/')
           $asset = "auto-store-ci-bins-$tag-${{ matrix.os_label }}-${{ matrix.arch }}.zip"
           $assetPath = Join-Path $dist $asset
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $assetPath -Force

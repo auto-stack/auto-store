@@ -79,6 +79,18 @@ try {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $inputDir "vendor/themes/$($_.Name)")
     }
 
+    foreach ($mode in @('light', 'dark')) {
+        $iconSrc = Join-Path $repoRoot "assets/icons/$mode"
+        $iconDst = Join-Path $inputDir "assets/icons/$mode"
+        New-Item -ItemType Directory -Force -Path $iconDst | Out-Null
+        Get-ChildItem -LiteralPath $iconSrc -File | ForEach-Object {
+            if ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                throw "symlink is not allowed in assets/icons/$mode: $($_.FullName)"
+            }
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $iconDst $_.Name)
+        }
+    }
+
     $pkgScript = Join-Path $pacsRoot 'scripts/package-payload.mjs'
     $argsList = @(
         $pkgScript,

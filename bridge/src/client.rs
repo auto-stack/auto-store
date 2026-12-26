@@ -260,7 +260,9 @@ pub struct CatalogEntryView {
     pub title: String,
     pub title_zh: String,
     pub summary: String,
+    pub card_summary: String,
     pub icon: String,
+    pub icon_src: String,
     pub category: String,
     pub release_notes: String,
     pub item_kind: String,
@@ -280,6 +282,90 @@ pub struct CatalogEntryView {
     pub action_note: String,
     pub install_state: String,
     pub active_task_id: String,
+}
+
+pub fn truncate_card_summary(raw: &str, max_cols: usize) -> String {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let col_width = |c: char| if (c as u32) >= 0x1100 { 2usize } else { 1usize };
+    let total_cols: usize = normalized.chars().map(col_width).sum();
+    if total_cols <= max_cols {
+        return normalized;
+    }
+    let limit = max_cols.saturating_sub(3);
+    let mut used = 0usize;
+    let mut end_idx = 0usize;
+    for (idx, ch) in normalized.char_indices() {
+        let w = col_width(ch);
+        if used + w > limit {
+            break;
+        }
+        used += w;
+        end_idx = idx + ch.len_utf8();
+    }
+    let prefix = normalized[..end_idx].trim_end();
+    format!("{prefix}...")
+}
+
+pub fn icon_src_for_app(id: &str) -> &'static str {
+    match id {
+        "auto-edit" => "iconfile:auto-edit",
+        "auto-explorer" => "iconfile:file-manager",
+        "auto-scape" => "iconfile:browser",
+        "auto-jade" => "iconfile:jade-garden",
+        "auto-store" => "iconfile:widgets-gallery",
+        "auto-input" => "iconfile:config",
+        "auto-term" => "iconfile:terminal",
+        "auto-calc" => "iconfile:calculator",
+        "auto-notes" => "iconfile:notes",
+        "auto-todo" => "iconfile:todo",
+        "auto-calendar" => "iconfile:calendar",
+        "auto-charts" => "iconfile:charts",
+        "auto-launcher" => "iconfile:launcher",
+        _ => "",
+    }
+}
+
+pub fn fallback_category_for_id(id: &str) -> &'static str {
+    match id {
+        "auto-scape" => "browser",
+        "auto-edit" | "auto-jade" => "editor",
+        "auto-explorer" | "auto-store" | "auto-input" | "auto-term" | "auto-calc"
+        | "auto-launcher" => "system",
+        _ => "",
+    }
+}
+
+pub fn fallback_title_zh_for_id(id: &str) -> &'static str {
+    match id {
+        "auto-scape" => "AutoScape 浏览器",
+        "auto-edit" => "AutoEdit 编辑器",
+        "auto-jade" => "玉简编辑",
+        "auto-explorer" => "文件管理器",
+        "auto-store" => "Auto Store · 软件中心",
+        "auto-input" => "AutoInput 输入法",
+        _ => "",
+    }
+}
+
+pub fn short_catalog_revision(rev: &str) -> String {
+    let trimmed = rev.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = trimmed
+        .strip_prefix("no-host-catalog:")
+        .unwrap_or(trimmed);
+    if let Some((prefix, suffix)) = stripped.rsplit_once('-') {
+        if suffix.len() >= 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return format!("{prefix} ({})", &suffix[..8]);
+        }
+    }
+    if stripped.chars().count() <= 32 {
+        stripped.to_string()
+    } else {
+        let end: String = stripped.chars().take(29).collect();
+        format!("{end}...")
+    }
 }
 
 pub fn current_host_platform() -> String {
@@ -304,7 +390,9 @@ impl CatalogEntryView {
         o.insert("title", Value::Str(self.title.clone()));
         o.insert("title_zh", Value::Str(self.title_zh.clone()));
         o.insert("summary", Value::Str(self.summary.clone()));
+        o.insert("card_summary", Value::Str(self.card_summary.clone()));
         o.insert("icon", Value::Str(self.icon.clone()));
+        o.insert("icon_src", Value::Str(self.icon_src.clone()));
         o.insert("category", Value::Str(self.category.clone()));
         o.insert("release_notes", Value::Str(self.release_notes.clone()));
         o.insert("item_kind", Value::Str(self.item_kind.clone()));
@@ -575,15 +663,27 @@ fn reason_suffix(reason: &str) -> String {
 fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
     let id = v.get_str("id").unwrap_or("").to_string();
     let title = v.get_str("title").unwrap_or(&id).to_string();
-    let title_zh = v.get_str("title_zh").unwrap_or("").to_string();
+    let title_zh_raw = v.get_str("title_zh").unwrap_or("").trim();
+    let title_zh = if title_zh_raw.is_empty() {
+        fallback_title_zh_for_id(&id).to_string()
+    } else {
+        title_zh_raw.to_string()
+    };
     let summary = v.get_str("summary").unwrap_or("").to_string();
+    let card_summary = truncate_card_summary(&summary, 46);
     let icon_raw = v.get_str("icon").unwrap_or("").trim();
     let icon = if icon_raw.is_empty() {
         "package".to_string()
     } else {
         icon_raw.to_string()
     };
-    let category = v.get_str("category").unwrap_or("").to_string();
+    let icon_src = icon_src_for_app(&id).to_string();
+    let category_raw = v.get_str("category").unwrap_or("").trim();
+    let category = if category_raw.is_empty() {
+        fallback_category_for_id(&id).to_string()
+    } else {
+        category_raw.to_string()
+    };
     let release_notes = v.get_str("release_notes").unwrap_or("").to_string();
     let item_kind = v.get_str("item_kind").unwrap_or("").to_string();
     let availability = v.get_str("availability").unwrap_or("").to_string();
@@ -663,7 +763,9 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         title,
         title_zh,
         summary,
+        card_summary,
         icon,
+        icon_src,
         category,
         release_notes,
         item_kind,
@@ -2283,6 +2385,10 @@ impl StoreClient {
         out.insert("service_base", Value::Str(st.service_base.clone()));
         out.insert("query", Value::Str(st.query.clone()));
         out.insert("catalog_revision", Value::Str(st.catalog_revision.clone()));
+        out.insert(
+            "catalog_revision_short",
+            Value::Str(short_catalog_revision(&st.catalog_revision)),
+        );
         out.insert("catalog_error", Value::Str(st.catalog_error.clone()));
         out.insert("selected_id", Value::Str(st.selected_id.clone()));
         out.insert("last_task_id", Value::Str(st.last_task_id.clone()));
@@ -2562,6 +2668,10 @@ impl StoreClient {
             ),
         );
         out.insert(
+            "featured_icon_src",
+            Value::Str(featured.map(|e| e.icon_src.clone()).unwrap_or_default()),
+        );
+        out.insert(
             "featured_category",
             Value::Str(featured.map(|e| e.category.clone()).unwrap_or_default()),
         );
@@ -2637,6 +2747,15 @@ impl StoreClient {
                     .as_ref()
                     .map(|e| e.icon.clone())
                     .unwrap_or_else(|| "package".to_string()),
+            ),
+        );
+        out.insert(
+            "selected_icon_src",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.icon_src.clone())
+                    .unwrap_or_default(),
             ),
         );
         out.insert(
@@ -3623,5 +3742,46 @@ mod tests {
 
         let v_sel = client.select_item("auto-scape");
         assert_eq!(v_sel.get_str("selected_release_notes"), Some("新增标签分组"));
+    }
+
+    #[test]
+    fn truncates_long_ascii_and_cjk_card_summaries_with_ellipsis() {
+        assert_eq!(truncate_card_summary("AutoEdit portable editor", 46), "AutoEdit portable editor");
+        let long_en = "AutoExplorer 0.1.0 for Windows x64: a dual-pane file manager with navigation, search, preview, transfers, and downloads.";
+        let cut_en = truncate_card_summary(long_en, 46);
+        assert!(cut_en.ends_with("..."), "got {cut_en}");
+        assert!(cut_en.len() <= 46, "len={} cut={cut_en}", cut_en.len());
+
+        let long_zh = "这是一段非常非常长的中文软件介绍文字用来验证在双栏网格卡片里能够按视觉宽度截断并且追加省略号";
+        let cut_zh = truncate_card_summary(long_zh, 46);
+        assert!(cut_zh.ends_with("..."), "got {cut_zh}");
+        let cols: usize = cut_zh.chars().map(|c| if (c as u32) >= 0x1100 { 2 } else { 1 }).sum();
+        assert!(cols <= 46, "cols={cols} cut={cut_zh}");
+    }
+
+    #[test]
+    fn maps_official_apps_to_hd_iconfile_and_category_fallbacks() {
+        let raw = crate::json::parse(
+            r#"{"id":"auto-explorer","title":"AutoExplorer","summary":"AutoExplorer 0.1.0 for Windows x64: a dual-pane file manager with navigation, search, preview, transfers, and downloads.","availability":"unsupported","actions":[],"reason":"platform_unsupported"}"#,
+        ).unwrap();
+        let entry = parse_catalog_entry(&raw);
+        assert_eq!(entry.icon_src, "iconfile:file-manager");
+        assert_eq!(entry.category, "system");
+        assert_eq!(entry.title_zh, "文件管理器");
+        assert!(entry.card_summary.ends_with("..."));
+        assert_eq!(icon_src_for_app("auto-edit"), "iconfile:auto-edit");
+        assert_eq!(icon_src_for_app("auto-scape"), "iconfile:browser");
+        assert_eq!(icon_src_for_app("auto-store"), "iconfile:widgets-gallery");
+        assert_eq!(icon_src_for_app("unknown-third-party"), "");
+    }
+
+    #[test]
+    fn formats_short_catalog_revision() {
+        assert_eq!(
+            short_catalog_revision("no-host-catalog:pacs-stable-3-934cd2a67e5a4e83c1492ed7c9ee80376db8a335be36d67fd669df46fa4d6630"),
+            "pacs-stable-3 (934cd2a6)"
+        );
+        assert_eq!(short_catalog_revision("pacs-stable-seq-2"), "pacs-stable-seq-2");
+        assert_eq!(short_catalog_revision(""), "");
     }
 }

@@ -17,11 +17,14 @@ style filter_pill_active = "h-7 w-auto px-3 rounded-full border border-primary b
 style filter_pill_idle = "h-7 w-auto px-3 rounded-full border border-border bg-muted text-muted-foreground text-xs flex items-center gap-1 hover:bg-accent hover:text-foreground"
 style primary_btn = "h-9 w-auto px-3.5 rounded-lg border border-primary bg-primary text-primary-foreground text-sm font-medium flex items-center gap-1.5 hover:bg-primary/90"
 style secondary_btn = "h-9 w-auto px-3 rounded-lg border border-border bg-card text-foreground text-sm flex items-center gap-1.5 hover:bg-muted"
-style compact_btn = "h-8 flex-1 px-2.5 rounded-lg border border-border bg-card text-foreground text-xs flex items-center justify-center gap-1.5 hover:bg-muted"
+style full_compact_btn = "w-full h-8 px-3 rounded-lg border border-border bg-card text-foreground text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-muted"
+style theme_pill_btn = "h-7 w-auto px-2.5 rounded-lg border border-border bg-muted text-foreground text-xs flex items-center gap-1 shrink-0 hover:bg-accent"
+style disabled_btn = "h-8 w-auto px-2.5 rounded-lg border border-border bg-muted text-muted-foreground text-xs flex items-center gap-1 shrink-0"
 style link_btn = "h-7 w-auto px-2 rounded-md border-0 bg-transparent text-primary text-xs font-medium flex items-center gap-1 hover:bg-primary/10"
 style clear_btn = "h-6 w-6 rounded-md border-0 bg-transparent text-muted-foreground flex items-center justify-center hover:text-foreground hover:bg-muted"
 style card_box = "p-4 rounded-xl border border-border bg-card gap-3"
-style card_box_selected = "p-4 rounded-xl border border-primary bg-card gap-3"
+style card_box_grid = "h-36 p-4 rounded-xl border border-border bg-card justify-between gap-2"
+style card_box_grid_selected = "h-36 p-4 rounded-xl border border-primary bg-card justify-between gap-2"
 style hero_banner = "p-5 rounded-xl border border-primary/25 bg-primary/10 items-center justify-between gap-4"
 style metric_tile = "flex-1 p-3.5 rounded-xl border border-border bg-muted gap-1"
 style activity_strip = "p-2.5 rounded-lg border border-primary/25 bg-primary/10 items-center justify-between gap-2"
@@ -122,6 +125,7 @@ widget App {
         var active_category str = "all"
         var query_rev int = 0
         var catalog_revision str = ""
+        var catalog_revision_short str = ""
         var catalog_error str = ""
         var entries List<CatalogEntry> = []
         var visible_entries List<CatalogEntry> = []
@@ -150,6 +154,7 @@ widget App {
         var featured_title_zh str = ""
         var featured_summary str = ""
         var featured_icon str = "package"
+        var featured_icon_src str = ""
         var featured_category str = ""
         var featured_release_notes str = ""
         var featured_version str = ""
@@ -169,6 +174,7 @@ widget App {
         var selected_title_zh str = ""
         var selected_summary str = ""
         var selected_icon str = "package"
+        var selected_icon_src str = ""
         var selected_category str = ""
         var selected_release_notes str = ""
         var selected_provider str = ""
@@ -221,6 +227,7 @@ widget App {
                 .active_filter = v.active_filter
                 .active_category = v.active_category
                 .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
                 .catalog_error = v.catalog_error
                 .entries = v.entries
                 .visible_entries = v.visible_entries
@@ -245,6 +252,7 @@ widget App {
                 .featured_title_zh = v.featured_title_zh
                 .featured_summary = v.featured_summary
                 .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
                 .featured_category = v.featured_category
                 .featured_version = v.featured_version
                 .featured_provider = v.featured_provider
@@ -262,6 +270,7 @@ widget App {
                 .selected_title_zh = v.selected_title_zh
                 .selected_summary = v.selected_summary
                 .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
                 .selected_category = v.selected_category
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
@@ -320,6 +329,7 @@ widget App {
                     .featured_title_zh = v.featured_title_zh
                     .featured_summary = v.featured_summary
                     .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
                     .featured_category = v.featured_category
                     .featured_version = v.featured_version
                     .featured_provider = v.featured_provider
@@ -366,6 +376,7 @@ widget App {
             .service_base = v.service_base
             .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -394,6 +405,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -455,6 +467,7 @@ widget App {
             .active_filter = v.active_filter
             .active_category = v.active_category
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -483,6 +496,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -501,6 +515,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -544,6 +559,7 @@ widget App {
             .service_base = v.service_base
             .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -561,6 +577,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -582,6 +599,7 @@ widget App {
             .query_rev = .query_rev + 1
             let v = store_search("", .query_rev).wait
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -599,6 +617,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -646,6 +665,7 @@ widget App {
             .active_filter = v.active_filter
             .active_category = v.active_category
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -663,6 +683,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -685,6 +706,7 @@ widget App {
             .service_base = v.service_base
             .host_platform = v.host_platform
             .catalog_revision = v.catalog_revision
+                .catalog_revision_short = v.catalog_revision_short
             .catalog_error = v.catalog_error
             .entries = v.entries
             .visible_entries = v.visible_entries
@@ -702,6 +724,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -740,6 +763,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -784,6 +808,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -811,6 +836,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -859,6 +885,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -877,6 +904,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -940,6 +968,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -958,6 +987,7 @@ widget App {
             .selected_title_zh = v.selected_title_zh
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -1020,6 +1050,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -1067,6 +1098,7 @@ widget App {
             .featured_title_zh = v.featured_title_zh
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
+                .featured_icon_src = v.featured_icon_src
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -1102,6 +1134,7 @@ widget App {
                 .selected_title_zh = v.selected_title_zh
                 .selected_summary = v.selected_summary
                 .selected_icon = v.selected_icon
+                .selected_icon_src = v.selected_icon_src
                 .selected_category = v.selected_category
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
@@ -1257,9 +1290,8 @@ widget App {
                     // Brand header
                     row {
                         style: "items-center gap-2.5 px-1.5 pt-1"
-                        col {
-                            style: "w-9 h-9 rounded-lg bg-primary text-primary-foreground items-center justify-center shrink-0"
-                            icon (name: "package", size: 18)
+                        image (src: "iconfile:widgets-gallery", alt: "Auto Store", fit: "contain") {
+                            style: "w-9 h-9 rounded-lg shrink-0"
                         }
                         col {
                             style: "gap-0.5"
@@ -1394,32 +1426,34 @@ widget App {
                                 text .session_badge_text { style: warn_text }
                             }
                         }
-                        if .host_platform != "" {
-                            text .host_platform { style: caption_text }
-                        }
                         row {
-                            style: "items-center gap-1.5"
-                            button {
-                                onclick: .ReloadAll
-                                style: compact_btn
-                                icon (name: "refresh-cw", size: 12)
-                                text "检查更新" { style: "text-xs" }
+                            style: "items-center justify-between gap-2"
+                            if .host_platform != "" {
+                                text .host_platform { style: caption_text }
+                            } else {
+                                text "AutoOS" { style: caption_text }
                             }
                             if .dark_mode {
                                 button {
                                     onclick: .ToggleDark
-                                    style: compact_btn
+                                    style: theme_pill_btn
                                     icon (name: "sun", size: 12)
                                     text "浅色" { style: "text-xs" }
                                 }
                             } else {
                                 button {
                                     onclick: .ToggleDark
-                                    style: compact_btn
+                                    style: theme_pill_btn
                                     icon (name: "moon", size: 12)
                                     text "深色" { style: "text-xs" }
                                 }
                             }
+                        }
+                        button {
+                            onclick: .ReloadAll
+                            style: full_compact_btn
+                            icon (name: "refresh-cw", size: 12)
+                            text "检查更新" { style: "text-xs" }
                         }
                     }
                 }
@@ -1622,40 +1656,9 @@ widget App {
                                         style: "items-center justify-between gap-4"
                                         row {
                                             style: "items-center gap-3.5 flex-1"
-                                            if .selected_id == "auto-scape" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#4F46E5") {}
-                                                    circle (cx: "20", cy: "20", r: "10", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                    line (x1: "10", y1: "20", x2: "30", y2: "20", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                                    path (d: "M20 10a14 14 0 0 1 0 20M20 10a14 14 0 0 0 0 20", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                                }
-                                            } else if .selected_id == "auto-edit" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#059669") {}
-                                                    path (d: "M15 14l-6 6 6 6M25 14l6 6-6 6M22 12l-4 16", fill: "none", stroke: "#FFFFFF", stroke-width: "2.2", stroke-linecap: "round", stroke-linejoin: "round") {}
-                                                }
-                                            } else if .selected_id == "auto-explorer" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#D97706") {}
-                                                    path (d: "M10 14a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V14Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                    line (x1: "20", y1: "17", x2: "20", y2: "27", stroke: "#FFFFFF", stroke-width: "1.6") {}
-                                                }
-                                            } else if .selected_id == "auto-jade" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#0D9488") {}
-                                                    path (d: "M12 12h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2h-7V12ZM28 12h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7V12Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                }
-                                            } else if .selected_id == "auto-input" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#7C3AED") {}
-                                                    rect (x: "9", y: "13", width: "22", height: "14", rx: "3", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                    line (x1: "14", y1: "23", x2: "26", y2: "23", stroke: "#FFFFFF", stroke-width: "2", stroke-linecap: "round") {}
-                                                }
-                                            } else if .selected_id == "auto-store" {
-                                                svg (viewBox: "0 0 40 40", style: "w-12 h-12 shrink-0") {
-                                                    rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#2563EB") {}
-                                                    path (d: "M20 9l10 5.5v11L20 31l-10-5.5v-11L20 9Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                    path (d: "M10 14.5l10 5.5 10-5.5M20 20v11", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
+                                            if .selected_icon_src != "" {
+                                                image (src: .selected_icon_src, alt: .selected_title, fit: "contain") {
+                                                    style: "w-12 h-12 rounded-xl shrink-0"
                                                 }
                                             } else if .selected_can_install {
                                                 col {
@@ -1915,42 +1918,34 @@ widget App {
                     // Case C: Discover Storefront v2 (06-discover-storefront-light.jpg)
                     if !.detail_open && !.has_plan {
                         row {
-                            style: top_bar
+                            style: "px-6 py-3 border-b border-border items-center gap-3 shrink-0"
                             row {
-                                style: "flex-1 h-9 px-3 rounded-lg border border-border bg-card items-center gap-2"
-                                icon (name: "search", size: 14, style: "text-muted-foreground shrink-0")
-                                input (placeholder: "搜索软件名称、ID 或用途…", value: .query, style: "flex-1 text-sm bg-transparent text-foreground border-0") {
-                                    oninput: .QueryChanged
-                                    onkeydown.enter: .OpenDetail
-                                }
-                                if .query != "" {
-                                    button {
-                                        onclick: .ClearSearch
-                                        style: clear_btn
-                                        icon (name: "x", size: 13)
+                                style: "flex-1 items-center gap-2"
+                                row {
+                                    style: "flex-1 h-9 px-3 rounded-lg border border-border bg-card items-center gap-2"
+                                    icon (name: "search", size: 14, style: "text-muted-foreground shrink-0")
+                                    input (placeholder: "搜索软件名称、ID 或用途…", value: .query, style: "w-full flex-1 text-sm bg-transparent text-foreground border-0") {
+                                        oninput: .QueryChanged
+                                        onkeydown.enter: .OpenDetail
+                                    }
+                                    if .query != "" {
+                                        button {
+                                            onclick: .ClearSearch
+                                            style: clear_btn
+                                            icon (name: "x", size: 13)
+                                        }
                                     }
                                 }
-                            }
-                            button "搜索" {
-                                onclick: .RunSearch
-                                style: primary_btn
-                            }
-                            button {
-                                onclick: .SelectPrev
-                                style: secondary_btn
-                                icon (name: "arrow-up", size: 14)
-                            }
-                            button {
-                                onclick: .SelectNext
-                                style: secondary_btn
-                                icon (name: "arrow-down", size: 14)
-                            }
-                            button "详情" {
-                                onclick: .OpenDetail
-                                style: secondary_btn
+                                button "搜索" {
+                                    onclick: .RunSearch
+                                    style: primary_btn
+                                }
                             }
                             if .host_platform != "" {
-                                text "当前系统 " + .host_platform + " · 自动适配" { style: pill_muted }
+                                row {
+                                    style: "items-center gap-2 shrink-0"
+                                    text .host_platform { style: pill_muted }
+                                }
                             }
                         }
 
@@ -2165,40 +2160,9 @@ widget App {
                                                 }
                                             }
                                         }
-                                        if .featured_id == "auto-scape" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#4F46E5") {}
-                                                circle (cx: "20", cy: "20", r: "10", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                line (x1: "10", y1: "20", x2: "30", y2: "20", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                                path (d: "M20 10a14 14 0 0 1 0 20M20 10a14 14 0 0 0 0 20", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                            }
-                                        } else if .featured_id == "auto-edit" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#059669") {}
-                                                path (d: "M15 14l-6 6 6 6M25 14l6 6-6 6M22 12l-4 16", fill: "none", stroke: "#FFFFFF", stroke-width: "2.2", stroke-linecap: "round", stroke-linejoin: "round") {}
-                                            }
-                                        } else if .featured_id == "auto-explorer" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#D97706") {}
-                                                path (d: "M10 14a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V14Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                line (x1: "20", y1: "17", x2: "20", y2: "27", stroke: "#FFFFFF", stroke-width: "1.6") {}
-                                            }
-                                        } else if .featured_id == "auto-jade" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#0D9488") {}
-                                                path (d: "M12 12h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2h-7V12ZM28 12h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7V12Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                            }
-                                        } else if .featured_id == "auto-input" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#7C3AED") {}
-                                                rect (x: "9", y: "13", width: "22", height: "14", rx: "3", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                line (x1: "14", y1: "23", x2: "26", y2: "23", stroke: "#FFFFFF", stroke-width: "2", stroke-linecap: "round") {}
-                                            }
-                                        } else if .featured_id == "auto-store" {
-                                            svg (viewBox: "0 0 40 40", style: "w-16 h-16 shrink-0") {
-                                                rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#2563EB") {}
-                                                path (d: "M20 9l10 5.5v11L20 31l-10-5.5v-11L20 9Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                path (d: "M10 14.5l10 5.5 10-5.5M20 20v11", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
+                                        if .featured_icon_src != "" {
+                                            image (src: .featured_icon_src, alt: .featured_title, fit: "contain") {
+                                                style: "w-16 h-16 rounded-2xl shrink-0"
                                             }
                                         } else {
                                             col {
@@ -2236,43 +2200,12 @@ widget App {
                                     gap: 3
                                     for e in .visible_entries {
                                         col {
-                                            style: if e.id == .selected_id { card_box_selected } else { card_box }
+                                            style: if e.id == .selected_id { card_box_grid_selected } else { card_box_grid }
                                             row {
                                                 style: "items-center gap-3"
-                                                if e.id == "auto-scape" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#4F46E5") {}
-                                                        circle (cx: "20", cy: "20", r: "10", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                        line (x1: "10", y1: "20", x2: "30", y2: "20", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                                        path (d: "M20 10a14 14 0 0 1 0 20M20 10a14 14 0 0 0 0 20", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
-                                                    }
-                                                } else if e.id == "auto-edit" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#059669") {}
-                                                        path (d: "M15 14l-6 6 6 6M25 14l6 6-6 6M22 12l-4 16", fill: "none", stroke: "#FFFFFF", stroke-width: "2.2", stroke-linecap: "round", stroke-linejoin: "round") {}
-                                                    }
-                                                } else if e.id == "auto-explorer" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#D97706") {}
-                                                        path (d: "M10 14a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V14Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                        line (x1: "20", y1: "17", x2: "20", y2: "27", stroke: "#FFFFFF", stroke-width: "1.6") {}
-                                                    }
-                                                } else if e.id == "auto-jade" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#0D9488") {}
-                                                        path (d: "M12 12h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2h-7V12ZM28 12h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7V12Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                    }
-                                                } else if e.id == "auto-input" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#7C3AED") {}
-                                                        rect (x: "9", y: "13", width: "22", height: "14", rx: "3", fill: "none", stroke: "#FFFFFF", stroke-width: "2") {}
-                                                        line (x1: "14", y1: "23", x2: "26", y2: "23", stroke: "#FFFFFF", stroke-width: "2", stroke-linecap: "round") {}
-                                                    }
-                                                } else if e.id == "auto-store" {
-                                                    svg (viewBox: "0 0 40 40", style: "w-11 h-11 shrink-0") {
-                                                        rect (x: "0", y: "0", width: "40", height: "40", rx: "11", fill: "#2563EB") {}
-                                                        path (d: "M20 9l10 5.5v11L20 31l-10-5.5v-11L20 9Z", fill: "none", stroke: "#FFFFFF", stroke-width: "2", stroke-linejoin: "round") {}
-                                                        path (d: "M10 14.5l10 5.5 10-5.5M20 20v11", fill: "none", stroke: "#FFFFFF", stroke-width: "1.8") {}
+                                                if e.icon_src != "" {
+                                                    image (src: e.icon_src, alt: e.title, fit: "contain") {
+                                                        style: "w-11 h-11 rounded-xl shrink-0"
                                                     }
                                                 } else if e.can_install {
                                                     col {
@@ -2300,33 +2233,29 @@ widget App {
                                                     }
                                                 }
                                                 col {
-                                                    style: "flex-1 gap-1"
+                                                    style: "flex-1 gap-1 overflow-hidden"
                                                     row {
                                                         style: "items-center gap-2"
                                                         text e.title { style: section_title }
-                                                        if e.category != "" {
-                                                            text e.category { style: pill_muted }
-                                                        }
                                                         if e.can_install {
                                                             text "官方签名" { style: pill_ok }
                                                         } else if e.availability == "unsupported" {
                                                             text "仅其他平台" { style: pill_warn }
                                                         } else {
-                                                            text "外部源 · 只读" { style: pill_muted }
+                                                            text "外部源" { style: pill_muted }
                                                         }
                                                     }
-                                                    if e.title_zh != "" && e.title_zh != e.title {
-                                                        text e.title_zh { style: caption_text }
-                                                    }
-                                                    text e.summary { style: caption_text }
+                                                    text e.card_summary { style: caption_text }
                                                 }
                                             }
                                             row {
                                                 style: "items-center justify-between gap-2 pt-1"
                                                 if e.version != "" {
                                                     text "v" + e.version { style: caption_text }
+                                                } else if e.availability == "unsupported" {
+                                                    text "仅发布其他平台包" { style: caption_text }
                                                 } else {
-                                                    text "当前平台无构建" { style: caption_text }
+                                                    text "只读" { style: caption_text }
                                                 }
                                                 row {
                                                     style: "items-center gap-2 shrink-0"
@@ -2379,6 +2308,11 @@ widget App {
                                                             style: primary_btn
                                                             icon (name: "download", size: 14)
                                                             text "安装" { style: "text-sm font-medium" }
+                                                        }
+                                                    } else if e.availability == "unsupported" {
+                                                        row {
+                                                            style: disabled_btn
+                                                            text "暂不可装" { style: "text-xs text-muted-foreground" }
                                                         }
                                                     }
                                                     button "详情" {
@@ -2641,8 +2575,8 @@ widget App {
                 row {
                     style: "px-6 py-2.5 border-t border-border items-center justify-between gap-2 shrink-0"
                     text .tab_label + " · " + .status_message { style: caption_text }
-                    if .catalog_revision != "" {
-                        text "目录修订: " + .catalog_revision { style: caption_text }
+                    if .catalog_revision_short != "" {
+                        text "目录修订: " + .catalog_revision_short { style: caption_text }
                     }
                 }
             }

@@ -7,7 +7,9 @@ pub type CatalogEntry {
     title str
     title_zh str
     summary str
+    card_summary str
     icon str
+    icon_src str
     category str
     release_notes str
     item_kind str
@@ -75,6 +77,7 @@ pub type StoreView {
     active_filter str
     active_category str
     catalog_revision str
+    catalog_revision_short str
     catalog_error str
     selected_id str
     last_task_id str
@@ -111,6 +114,7 @@ pub type StoreView {
     featured_title_zh str
     featured_summary str
     featured_icon str
+    featured_icon_src str
     featured_category str
     featured_release_notes str
     featured_version str
@@ -126,6 +130,7 @@ pub type StoreView {
     selected_title_zh str
     selected_summary str
     selected_icon str
+    selected_icon_src str
     selected_category str
     selected_release_notes str
     selected_provider str
@@ -170,6 +175,7 @@ fn missing_view(msg str) StoreView {
         active_filter: "all",
         active_category: "all",
         catalog_revision: "",
+        catalog_revision_short: "",
         catalog_error: "",
         selected_id: "",
         last_task_id: "",
@@ -206,6 +212,7 @@ fn missing_view(msg str) StoreView {
         featured_title_zh: "",
         featured_summary: "",
         featured_icon: "package",
+        featured_icon_src: "",
         featured_category: "",
         featured_release_notes: "",
         featured_version: "",
@@ -221,6 +228,7 @@ fn missing_view(msg str) StoreView {
         selected_title_zh: "",
         selected_summary: "",
         selected_icon: "package",
+        selected_icon_src: "",
         selected_category: "",
         selected_release_notes: "",
         selected_provider: "",
