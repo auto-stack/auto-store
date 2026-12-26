@@ -149,12 +149,16 @@ widget App {
         var cat_editor_label str = "编辑器 (0)"
         var cat_system_label str = "系统工具 (0)"
         var has_featured bool = false
+        var brand_icon_light_url str = ""
+        var brand_icon_dark_url str = ""
         var featured_id str = ""
         var featured_title str = ""
         var featured_title_zh str = ""
         var featured_summary str = ""
         var featured_icon str = "package"
         var featured_icon_src str = ""
+        var featured_icon_light_url str = ""
+        var featured_icon_dark_url str = ""
         var featured_category str = ""
         var featured_release_notes str = ""
         var featured_version str = ""
@@ -175,6 +179,8 @@ widget App {
         var selected_summary str = ""
         var selected_icon str = "package"
         var selected_icon_src str = ""
+        var selected_icon_light_url str = ""
+        var selected_icon_dark_url str = ""
         var selected_category str = ""
         var selected_release_notes str = ""
         var selected_provider str = ""
@@ -253,6 +259,10 @@ widget App {
                 .featured_summary = v.featured_summary
                 .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
                 .featured_category = v.featured_category
                 .featured_version = v.featured_version
                 .featured_provider = v.featured_provider
@@ -271,6 +281,8 @@ widget App {
                 .selected_summary = v.selected_summary
                 .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
                 .selected_category = v.selected_category
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
@@ -330,6 +342,10 @@ widget App {
                     .featured_summary = v.featured_summary
                     .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
                     .featured_category = v.featured_category
                     .featured_version = v.featured_version
                     .featured_provider = v.featured_provider
@@ -406,6 +422,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -497,6 +517,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -516,6 +540,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -578,6 +604,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -618,6 +648,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -684,6 +718,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -725,6 +763,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -764,6 +806,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -809,6 +853,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -837,6 +883,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -886,6 +934,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -905,6 +957,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -969,6 +1023,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -988,6 +1046,8 @@ widget App {
             .selected_summary = v.selected_summary
             .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
             .selected_category = v.selected_category
             .selected_release_notes = v.selected_release_notes
             .selected_provider = v.selected_provider
@@ -1051,6 +1111,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -1099,6 +1163,10 @@ widget App {
             .featured_summary = v.featured_summary
             .featured_icon = v.featured_icon
                 .featured_icon_src = v.featured_icon_src
+                .brand_icon_light_url = v.brand_icon_light_url
+                .brand_icon_dark_url = v.brand_icon_dark_url
+                .featured_icon_light_url = v.featured_icon_light_url
+                .featured_icon_dark_url = v.featured_icon_dark_url
             .featured_category = v.featured_category
             .featured_release_notes = v.featured_release_notes
             .featured_version = v.featured_version
@@ -1135,6 +1203,8 @@ widget App {
                 .selected_summary = v.selected_summary
                 .selected_icon = v.selected_icon
                 .selected_icon_src = v.selected_icon_src
+                .selected_icon_light_url = v.selected_icon_light_url
+                .selected_icon_dark_url = v.selected_icon_dark_url
                 .selected_category = v.selected_category
                 .selected_provider = v.selected_provider
                 .selected_package_id = v.selected_package_id
@@ -1290,8 +1360,19 @@ widget App {
                     // Brand header
                     row {
                         style: "items-center gap-2.5 px-1.5 pt-1"
-                        image (src: "iconfile:widgets-gallery", alt: "Auto Store", fit: "contain") {
-                            style: "w-9 h-9 rounded-lg shrink-0"
+                        if .dark_mode && .brand_icon_dark_url != "" {
+                            image (src: .brand_icon_dark_url, alt: "Auto Store", fit: "contain") {
+                                style: "w-9 h-9 rounded-lg shrink-0"
+                            }
+                        } else if !.dark_mode && .brand_icon_light_url != "" {
+                            image (src: .brand_icon_light_url, alt: "Auto Store", fit: "contain") {
+                                style: "w-9 h-9 rounded-lg shrink-0"
+                            }
+                        } else {
+                            col {
+                                style: "w-9 h-9 rounded-lg bg-primary text-primary-foreground items-center justify-center shrink-0"
+                                icon (name: "package", size: 18)
+                            }
                         }
                         col {
                             style: "gap-0.5"
@@ -1656,8 +1737,12 @@ widget App {
                                         style: "items-center justify-between gap-4"
                                         row {
                                             style: "items-center gap-3.5 flex-1"
-                                            if .selected_icon_src != "" {
-                                                image (src: .selected_icon_src, alt: .selected_title, fit: "contain") {
+                                            if .dark_mode && .selected_icon_dark_url != "" {
+                                                image (src: .selected_icon_dark_url, alt: .selected_title, fit: "contain") {
+                                                    style: "w-12 h-12 rounded-xl shrink-0"
+                                                }
+                                            } else if !.dark_mode && .selected_icon_light_url != "" {
+                                                image (src: .selected_icon_light_url, alt: .selected_title, fit: "contain") {
                                                     style: "w-12 h-12 rounded-xl shrink-0"
                                                 }
                                             } else if .selected_can_install {
@@ -2160,8 +2245,12 @@ widget App {
                                                 }
                                             }
                                         }
-                                        if .featured_icon_src != "" {
-                                            image (src: .featured_icon_src, alt: .featured_title, fit: "contain") {
+                                        if .dark_mode && .featured_icon_dark_url != "" {
+                                            image (src: .featured_icon_dark_url, alt: .featured_title, fit: "contain") {
+                                                style: "w-16 h-16 rounded-2xl shrink-0"
+                                            }
+                                        } else if !.dark_mode && .featured_icon_light_url != "" {
+                                            image (src: .featured_icon_light_url, alt: .featured_title, fit: "contain") {
                                                 style: "w-16 h-16 rounded-2xl shrink-0"
                                             }
                                         } else {
@@ -2203,8 +2292,12 @@ widget App {
                                             style: if e.id == .selected_id { card_box_grid_selected } else { card_box_grid }
                                             row {
                                                 style: "items-center gap-3"
-                                                if e.icon_src != "" {
-                                                    image (src: e.icon_src, alt: e.title, fit: "contain") {
+                                                if .dark_mode && e.icon_dark_url != "" {
+                                                    image (src: e.icon_dark_url, alt: e.title, fit: "contain") {
+                                                        style: "w-11 h-11 rounded-xl shrink-0"
+                                                    }
+                                                } else if !.dark_mode && e.icon_light_url != "" {
+                                                    image (src: e.icon_light_url, alt: e.title, fit: "contain") {
                                                         style: "w-11 h-11 rounded-xl shrink-0"
                                                     }
                                                 } else if e.can_install {

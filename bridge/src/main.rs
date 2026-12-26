@@ -12,6 +12,8 @@ mod json;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -291,12 +293,83 @@ fn parse_listen_port() -> Result<u16, String> {
     }
 }
 
+fn write_binary(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: public, max-age=3600\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn resolve_icons_root() -> Option<PathBuf> {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        let beside = exe_dir.join("assets").join("icons");
+        if beside.is_dir() {
+            return Some(beside);
+        }
+        // Check repo checkout layout: <repo>/bridge/target/{debug,release}/auto-store-bridge
+        if let Some(target_kind) = exe_dir.file_name().and_then(|s| s.to_str()) {
+            if matches!(target_kind, "debug" | "release") {
+                if let Some(repo_root) = exe_dir
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                {
+                    let in_repo = repo_root.join("assets").join("icons");
+                    if in_repo.is_dir() {
+                        return Some(in_repo);
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let in_cwd = cwd.join("assets").join("icons");
+        if in_cwd.is_dir() {
+            return Some(in_cwd);
+        }
+    }
+    None
+}
+
+fn read_icon_png(icons_root: &Path, path: &str) -> Option<Vec<u8>> {
+    let rest = path.strip_prefix("/api/store/icon/")?;
+    let (theme, file) = rest.split_once('/')?;
+    if !matches!(theme, "light" | "dark") {
+        return None;
+    }
+    if file.contains('/') || file.contains('\\') || file.contains("..") {
+        return None;
+    }
+    let stem = file.strip_suffix(".png")?;
+    if stem.is_empty()
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    std::fs::read(icons_root.join(theme).join(format!("{stem}.png"))).ok()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = parse_listen_port()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let actual_port = listener.local_addr()?.port();
-    let client = StoreClient::new(Config::from_env());
-    println!("AUTO_STORE_BRIDGE_URL=http://127.0.0.1:{actual_port}");
+    let bridge_base_url = format!("http://127.0.0.1:{actual_port}");
+    let client = StoreClient::new_with_base(Config::from_env(), bridge_base_url.clone());
+    let icons_root = Arc::new(resolve_icons_root());
+    println!("AUTO_STORE_BRIDGE_URL={bridge_base_url}");
     let _ = std::io::stdout().flush();
 
     for stream in listener.incoming() {
@@ -304,12 +377,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         };
         let client = client.clone();
+        let icons_root = Arc::clone(&icons_root);
         thread::spawn(move || {
             if let Ok((method, path, params, body)) = read_http_request(&mut stream) {
+                if method == "GET" && path.starts_with("/api/store/icon/") {
+                    if let Some(root) = icons_root.as_deref() {
+                        if let Some(bytes) = read_icon_png(root, &path) {
+                            write_binary(&mut stream, 200, "image/png", &bytes);
+                            return;
+                        }
+                    }
+                    let mut o = Value::object();
+                    o.insert("ok", Value::Bool(false));
+                    o.insert("code", Value::Str("not_found".into()));
+                    o.insert("message", Value::Str(format!("icon not found: {path}")));
+                    write_json(&mut stream, 404, &o);
+                    return;
+                }
                 let (status, payload) = handle_request(&client, &method, &path, &params, &body);
                 write_json(&mut stream, status, &payload);
             }
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_icon_png_serves_valid_png_and_rejects_traversal() {
+        let dir = std::env::temp_dir().join(format!("auto-store-icon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dark")).unwrap();
+        std::fs::create_dir_all(dir.join("light")).unwrap();
+        std::fs::write(dir.join("dark/auto-edit.png"), b"PNGDARK").unwrap();
+        std::fs::write(dir.join("light/auto-edit.png"), b"PNGLIGHT").unwrap();
+
+        assert_eq!(
+            read_icon_png(&dir, "/api/store/icon/dark/auto-edit.png").as_deref(),
+            Some(&b"PNGDARK"[..])
+        );
+        assert_eq!(
+            read_icon_png(&dir, "/api/store/icon/light/auto-edit.png").as_deref(),
+            Some(&b"PNGLIGHT"[..])
+        );
+        assert!(read_icon_png(&dir, "/api/store/icon/other/auto-edit.png").is_none());
+        assert!(read_icon_png(&dir, "/api/store/icon/dark/../light/auto-edit.png").is_none());
+        assert!(read_icon_png(&dir, "/api/store/icon/dark/auto-edit.svg").is_none());
+        assert!(read_icon_png(&dir, "/api/store/icon/dark/Upper.png").is_none());
+        assert!(read_icon_png(&dir, "/api/store/icon/dark/sub/auto-edit.png").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -10,6 +10,8 @@ pub type CatalogEntry {
     card_summary str
     icon str
     icon_src str
+    icon_light_url str
+    icon_dark_url str
     category str
     release_notes str
     item_kind str
@@ -109,12 +111,16 @@ pub type StoreView {
     cat_editor_label str
     cat_system_label str
     has_featured bool
+    brand_icon_light_url str
+    brand_icon_dark_url str
     featured_id str
     featured_title str
     featured_title_zh str
     featured_summary str
     featured_icon str
     featured_icon_src str
+    featured_icon_light_url str
+    featured_icon_dark_url str
     featured_category str
     featured_release_notes str
     featured_version str
@@ -131,6 +137,8 @@ pub type StoreView {
     selected_summary str
     selected_icon str
     selected_icon_src str
+    selected_icon_light_url str
+    selected_icon_dark_url str
     selected_category str
     selected_release_notes str
     selected_provider str
@@ -207,12 +215,16 @@ fn missing_view(msg str) StoreView {
         cat_editor_label: "编辑器 (0)",
         cat_system_label: "系统工具 (0)",
         has_featured: false,
+        brand_icon_light_url: "",
+        brand_icon_dark_url: "",
         featured_id: "",
         featured_title: "",
         featured_title_zh: "",
         featured_summary: "",
         featured_icon: "package",
         featured_icon_src: "",
+        featured_icon_light_url: "",
+        featured_icon_dark_url: "",
         featured_category: "",
         featured_release_notes: "",
         featured_version: "",
@@ -229,6 +241,8 @@ fn missing_view(msg str) StoreView {
         selected_summary: "",
         selected_icon: "package",
         selected_icon_src: "",
+        selected_icon_light_url: "",
+        selected_icon_dark_url: "",
         selected_category: "",
         selected_release_notes: "",
         selected_provider: "",

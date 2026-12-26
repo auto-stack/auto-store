@@ -513,6 +513,11 @@ fn launch_desktop(exe_dir: Option<&Path>, app_dir: &Path) -> Result<i32, String>
         .env_remove("AUTO_STORE_SESSION_CRED")
         .env_remove("AUTO_STORE_SERVICE_URL");
 
+    let icons_dir = app_dir.join("assets").join("icons");
+    if icons_dir.is_dir() {
+        ui_cmd.env("AUTO_OS_ICON_ROOT", icons_dir);
+    }
+
     if env::var_os("AUTO_UI_TOOL_BIN").is_none() {
         if let Some(tool_bin) = env::var_os("AUTO_STORE_UI_TOOL_BIN") {
             if !tool_bin.is_empty() {

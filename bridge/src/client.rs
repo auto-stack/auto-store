@@ -263,6 +263,8 @@ pub struct CatalogEntryView {
     pub card_summary: String,
     pub icon: String,
     pub icon_src: String,
+    pub icon_light_url: String,
+    pub icon_dark_url: String,
     pub category: String,
     pub release_notes: String,
     pub item_kind: String,
@@ -306,23 +308,50 @@ pub fn truncate_card_summary(raw: &str, max_cols: usize) -> String {
     format!("{prefix}...")
 }
 
-pub fn icon_src_for_app(id: &str) -> &'static str {
+pub fn icon_stem_for_app(id: &str) -> &'static str {
     match id {
-        "auto-edit" => "iconfile:auto-edit",
-        "auto-explorer" => "iconfile:file-manager",
-        "auto-scape" => "iconfile:browser",
-        "auto-jade" => "iconfile:jade-garden",
-        "auto-store" => "iconfile:widgets-gallery",
-        "auto-input" => "iconfile:config",
-        "auto-term" => "iconfile:terminal",
-        "auto-calc" => "iconfile:calculator",
-        "auto-notes" => "iconfile:notes",
-        "auto-todo" => "iconfile:todo",
-        "auto-calendar" => "iconfile:calendar",
-        "auto-charts" => "iconfile:charts",
-        "auto-launcher" => "iconfile:launcher",
+        "auto-edit" => "auto-edit",
+        "auto-explorer" => "file-manager",
+        "auto-scape" => "browser",
+        "auto-jade" => "jade-garden",
+        "auto-store" => "widgets-gallery",
+        "auto-input" => "config",
+        "auto-term" => "terminal",
+        "auto-calc" => "calculator",
+        "auto-notes" => "notes",
+        "auto-todo" => "todo",
+        "auto-calendar" => "calendar",
+        "auto-charts" => "charts",
+        "auto-launcher" => "launcher",
         _ => "",
     }
+}
+
+pub fn icon_src_for_app(id: &str) -> &'static str {
+    match icon_stem_for_app(id) {
+        "auto-edit" => "iconfile:auto-edit",
+        "file-manager" => "iconfile:file-manager",
+        "browser" => "iconfile:browser",
+        "jade-garden" => "iconfile:jade-garden",
+        "widgets-gallery" => "iconfile:widgets-gallery",
+        "config" => "iconfile:config",
+        "terminal" => "iconfile:terminal",
+        "calculator" => "iconfile:calculator",
+        "notes" => "iconfile:notes",
+        "todo" => "iconfile:todo",
+        "calendar" => "iconfile:calendar",
+        "charts" => "iconfile:charts",
+        "launcher" => "iconfile:launcher",
+        _ => "",
+    }
+}
+
+pub fn icon_http_url(base: &str, theme: &str, stem: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if base.is_empty() || stem.is_empty() || !matches!(theme, "light" | "dark") {
+        return String::new();
+    }
+    format!("{base}/api/store/icon/{theme}/{stem}.png")
 }
 
 pub fn fallback_category_for_id(id: &str) -> &'static str {
@@ -393,6 +422,8 @@ impl CatalogEntryView {
         o.insert("card_summary", Value::Str(self.card_summary.clone()));
         o.insert("icon", Value::Str(self.icon.clone()));
         o.insert("icon_src", Value::Str(self.icon_src.clone()));
+        o.insert("icon_light_url", Value::Str(self.icon_light_url.clone()));
+        o.insert("icon_dark_url", Value::Str(self.icon_dark_url.clone()));
         o.insert("category", Value::Str(self.category.clone()));
         o.insert("release_notes", Value::Str(self.release_notes.clone()));
         o.insert("item_kind", Value::Str(self.item_kind.clone()));
@@ -565,6 +596,7 @@ struct InnerState {
     session_error_code: String,
     session_error_message: String,
     service_base: String,
+    bridge_base_url: String,
     service_port: Option<u16>,
     query: String,
     active_filter: String,
@@ -766,6 +798,8 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         card_summary,
         icon,
         icon_src,
+        icon_light_url: String::new(),
+        icon_dark_url: String::new(),
         category,
         release_notes,
         item_kind,
@@ -1150,9 +1184,14 @@ fn err_response(http_status: u16, code: &str, message: &str) -> Value {
 
 impl StoreClient {
     pub fn new(config: Config) -> Self {
+        Self::new_with_base(config, String::new())
+    }
+
+    pub fn new_with_base(config: Config, bridge_base_url: String) -> Self {
         let mut inner = InnerState::default();
         inner.session_state = "unchecked".into();
         inner.active_filter = "all".into();
+        inner.bridge_base_url = bridge_base_url;
         inner.status_message = "正在核对安装服务".into();
         Self {
             config,
@@ -2405,6 +2444,12 @@ impl StoreClient {
             .iter()
             .map(|e| {
                 let mut view = e.clone();
+                let stem = icon_stem_for_app(&view.id);
+                view.icon_light_url = icon_http_url(&st.bridge_base_url, "light", stem);
+                view.icon_dark_url = icon_http_url(&st.bridge_base_url, "dark", stem);
+                if !view.icon_dark_url.is_empty() {
+                    view.icon_src = view.icon_dark_url.clone();
+                }
                 let inv_match = st.inventory.iter().find(|inv| {
                     inv.provider == view.provider
                         && inv.package_id == view.package_id
@@ -2660,6 +2705,14 @@ impl StoreClient {
             Value::Str(featured.map(|e| e.summary.clone()).unwrap_or_default()),
         );
         out.insert(
+            "brand_icon_light_url",
+            Value::Str(icon_http_url(&st.bridge_base_url, "light", "widgets-gallery")),
+        );
+        out.insert(
+            "brand_icon_dark_url",
+            Value::Str(icon_http_url(&st.bridge_base_url, "dark", "widgets-gallery")),
+        );
+        out.insert(
             "featured_icon",
             Value::Str(
                 featured
@@ -2670,6 +2723,14 @@ impl StoreClient {
         out.insert(
             "featured_icon_src",
             Value::Str(featured.map(|e| e.icon_src.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_icon_light_url",
+            Value::Str(featured.map(|e| e.icon_light_url.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_icon_dark_url",
+            Value::Str(featured.map(|e| e.icon_dark_url.clone()).unwrap_or_default()),
         );
         out.insert(
             "featured_category",
@@ -2755,6 +2816,24 @@ impl StoreClient {
                 selected
                     .as_ref()
                     .map(|e| e.icon_src.clone())
+                    .unwrap_or_default(),
+            ),
+        );
+        out.insert(
+            "selected_icon_light_url",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.icon_light_url.clone())
+                    .unwrap_or_default(),
+            ),
+        );
+        out.insert(
+            "selected_icon_dark_url",
+            Value::Str(
+                selected
+                    .as_ref()
+                    .map(|e| e.icon_dark_url.clone())
                     .unwrap_or_default(),
             ),
         );
@@ -3769,10 +3848,49 @@ mod tests {
         assert_eq!(entry.category, "system");
         assert_eq!(entry.title_zh, "文件管理器");
         assert!(entry.card_summary.ends_with("..."));
-        assert_eq!(icon_src_for_app("auto-edit"), "iconfile:auto-edit");
-        assert_eq!(icon_src_for_app("auto-scape"), "iconfile:browser");
-        assert_eq!(icon_src_for_app("auto-store"), "iconfile:widgets-gallery");
-        assert_eq!(icon_src_for_app("unknown-third-party"), "");
+        assert_eq!(icon_stem_for_app("auto-edit"), "auto-edit");
+        assert_eq!(icon_stem_for_app("auto-scape"), "browser");
+        assert_eq!(icon_stem_for_app("auto-store"), "widgets-gallery");
+        assert_eq!(icon_stem_for_app("unknown-third-party"), "");
+
+        let client = StoreClient::new_with_base(
+            Config {
+                service_url: "http://127.0.0.1:17999".into(),
+                session_cred: "tok".into(),
+                timeout: Duration::from_secs(2),
+            },
+            "http://127.0.0.1:24680".into(),
+        );
+        {
+            let mut st = client.inner.lock().unwrap();
+            st.entries = vec![entry];
+        }
+        let v = client.select_item("auto-explorer");
+        assert_eq!(
+            v.get_str("brand_icon_light_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/light/widgets-gallery.png")
+        );
+        assert_eq!(
+            v.get_str("brand_icon_dark_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/dark/widgets-gallery.png")
+        );
+        assert_eq!(
+            v.get_str("featured_icon_light_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/light/file-manager.png")
+        );
+        assert_eq!(
+            v.get_str("selected_icon_dark_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/dark/file-manager.png")
+        );
+        let entries = v.get_array("entries").unwrap();
+        assert_eq!(
+            entries[0].get_str("icon_light_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/light/file-manager.png")
+        );
+        assert_eq!(
+            entries[0].get_str("icon_dark_url"),
+            Some("http://127.0.0.1:24680/api/store/icon/dark/file-manager.png")
+        );
     }
 
     #[test]
