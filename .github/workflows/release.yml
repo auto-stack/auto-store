@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  package:
-    name: Package (${{ matrix.os_label }}/${{ matrix.arch }})
+  build:
+    name: Build (${{ matrix.os_label }}/${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -30,83 +30,78 @@ jobs:
     steps:
       - name: Checkout auto-store
         uses: actions/checkout@v4
-        with:
-          path: auto-store
-
-      - name: Checkout auto-pacs
-        uses: actions/checkout@v4
-        with:
-          repository: auto-stack/auto-pacs
-          path: auto-pacs
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
       - name: Test bridge and launcher
-        working-directory: auto-store
         run: cargo test --manifest-path bridge/Cargo.toml
 
       - name: Build release binaries
-        working-directory: auto-store
         run: cargo build --release --manifest-path bridge/Cargo.toml
 
-      - name: Prepare AutoPacs packager tools
-        shell: bash
-        run: |
-          PREP_DIR="${RUNNER_TEMP}/pacs-prep"
-          bun auto-pacs/scripts/prepare-payload-tools.mjs --out "${PREP_DIR}"
-          echo "PACS_PACKAGER=${PREP_DIR}/build-packager/pacs-packager" >> "${GITHUB_ENV}"
-          echo "PACS_PREP_DIR=${PREP_DIR}" >> "${GITHUB_ENV}"
-
-      - name: Package Linux bundle
+      - name: Stage Linux CI binary bundle
         if: matrix.os_label == 'linux'
-        working-directory: auto-store
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "${TAG}" != v* ]]; then TAG="v0.0.0-manual"; fi
-          bun scripts/package-linux.mjs \
-            --output-dir "${RUNNER_TEMP}/dist" \
-            --commit "${GITHUB_SHA}" \
-            --tag "${TAG}" \
-            --arch "${{ matrix.arch }}" \
-            --packager "${PACS_PACKAGER}"
+          STAGE="${RUNNER_TEMP}/auto-store-ci-stage"
+          DIST="${RUNNER_TEMP}/dist"
+          rm -rf "${STAGE}" "${DIST}"
+          mkdir -p "${STAGE}/src/front" "${STAGE}/src/back" "${STAGE}/vendor/themes" "${DIST}"
+          cp bridge/target/release/auto-store "${STAGE}/"
+          cp bridge/target/release/auto-store-bridge "${STAGE}/"
+          cp pac.at "${STAGE}/"
+          cp src/front/app.at "${STAGE}/src/front/"
+          cp src/back/api.at "${STAGE}/src/back/"
+          cp vendor/themes/* "${STAGE}/vendor/themes/"
+          chmod +x "${STAGE}/auto-store" "${STAGE}/auto-store-bridge"
+          ASSET="auto-store-ci-bins-${TAG}-${{ matrix.os_label }}-${{ matrix.arch }}.tar.gz"
+          tar -czf "${DIST}/${ASSET}" -C "${STAGE}" .
+          (cd "${DIST}" && sha256sum "${ASSET}" > "${ASSET}.sha256")
 
-      - name: Package Windows bundle
+      - name: Stage Windows CI binary bundle
         if: matrix.os_label == 'windows'
-        working-directory: auto-store
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
           if ($tag -notlike 'v*') { $tag = 'v0.0.0-manual' }
-          ./scripts/package-windows.ps1 `
-            -OutputDir "$env:RUNNER_TEMP\dist" `
-            -Commit $env:GITHUB_SHA `
-            -Tag $tag `
-            -Arch "${{ matrix.arch }}" `
-            -Packager $env:PACS_PACKAGER
+          $stage = Join-Path $env:RUNNER_TEMP 'auto-store-ci-stage'
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'src/front') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'src/back') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'vendor/themes') | Out-Null
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item -LiteralPath 'bridge/target/release/auto-store.exe' -Destination $stage
+          Copy-Item -LiteralPath 'bridge/target/release/auto-store-bridge.exe' -Destination $stage
+          Copy-Item -LiteralPath 'pac.at' -Destination $stage
+          Copy-Item -LiteralPath 'src/front/app.at' -Destination (Join-Path $stage 'src/front/')
+          Copy-Item -LiteralPath 'src/back/api.at' -Destination (Join-Path $stage 'src/back/')
+          Get-ChildItem -LiteralPath 'vendor/themes' -File | Copy-Item -Destination (Join-Path $stage 'vendor/themes/')
+          $asset = "auto-store-ci-bins-$tag-${{ matrix.os_label }}-${{ matrix.arch }}.zip"
+          $assetPath = Join-Path $dist $asset
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $assetPath -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $assetPath).Hash.ToLowerInvariant()
+          "$hash  $asset`n" | Set-Content -LiteralPath "$assetPath.sha256" -NoNewline -Encoding utf8
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: auto-store-${{ matrix.os_label }}-${{ matrix.arch }}
+          name: auto-store-ci-bins-${{ matrix.os_label }}-${{ matrix.arch }}
           path: |
-            ${{ runner.temp }}/dist/*.zip
-            ${{ runner.temp }}/dist/*.filemap.json
-            ${{ runner.temp }}/dist/artifact.json
-            ${{ runner.temp }}/dist/*.release-manifest.json
+            ${{ runner.temp }}/dist/auto-store-ci-bins-*
           if-no-files-found: error
 
-      - name: Attach assets to GitHub Release
+      - name: Initialize or update GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           shopt -s nullglob
-          ASSETS=("${RUNNER_TEMP}"/dist/*.zip "${RUNNER_TEMP}"/dist/*.filemap.json "${RUNNER_TEMP}"/dist/artifact.json "${RUNNER_TEMP}"/dist/*.release-manifest.json)
+          ASSETS=("${RUNNER_TEMP}"/dist/auto-store-ci-bins-*)
           gh release upload "${GITHUB_REF_NAME}" "${ASSETS[@]}" --clobber || \
             gh release create "${GITHUB_REF_NAME}" "${ASSETS[@]}" --generate-notes
