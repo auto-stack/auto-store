@@ -58,6 +58,7 @@ pub type TaskEntry {
     progress_stage str
     progress_percent int
     progress_label str
+    delta_summary str
     reconciled_label str
     verified bool
 }

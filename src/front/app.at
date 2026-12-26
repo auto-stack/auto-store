@@ -105,6 +105,7 @@ widget App {
     model {
         var interval int = 500
         var poll_ticks int = 0
+        var boot_loaded bool = false
         var dark_mode bool = false
         var tech_details_open bool = true
         var active_tab str = "discover"
@@ -190,7 +191,7 @@ widget App {
         var plan_expired bool = false
         var plan_can_confirm bool = false
         var last_task_id str = ""
-        var status_message str = "点击“刷新”以连接可信安装服务"
+        var status_message str = "正在连接可信安装服务…"
     }
 
     design {
@@ -200,7 +201,89 @@ widget App {
 
     on {
         .Tick -> {
-            if .session_ready && .active_tasks_count > 0 {
+            if !.boot_loaded {
+                .boot_loaded = true
+                let v = store_reload().wait
+                .session_ready = v.session_ready
+                .session_state = v.session_state
+                .session_badge_text = session_badge(v.session_ready, v.session_state)
+                .session_error_message = v.session_error_message
+                .service_base = v.service_base
+                .host_platform = v.host_platform
+                .active_filter = v.active_filter
+                .catalog_revision = v.catalog_revision
+                .catalog_error = v.catalog_error
+                .entries = v.entries
+                .visible_entries = v.visible_entries
+                .inventory = v.inventory
+                .tasks = v.tasks
+                .tasks_count = v.tasks_count
+                .active_tasks_count = v.active_tasks_count
+                .installed_count = v.installed_count
+                .updates_count = v.updates_count
+                .tasks_count_label = v.tasks_count_label
+                .installed_count_label = v.installed_count_label
+                .updates_count_label = v.updates_count_label
+                .active_task_summary = v.active_task_summary
+                .filter_all_label = v.filter_all_label
+                .filter_updates_label = v.filter_updates_label
+                .filter_installable_label = v.filter_installable_label
+                .filter_installed_label = v.filter_installed_label
+                .filter_other_label = v.filter_other_label
+                .has_featured = v.has_featured
+                .featured_id = v.featured_id
+                .featured_title = v.featured_title
+                .featured_title_zh = v.featured_title_zh
+                .featured_summary = v.featured_summary
+                .featured_icon = v.featured_icon
+                .featured_category = v.featured_category
+                .featured_version = v.featured_version
+                .featured_provider = v.featured_provider
+                .featured_can_install = v.featured_can_install
+                .featured_can_update = v.featured_can_update
+                .featured_installed_version = v.featured_installed_version
+                .featured_previous_version = v.featured_previous_version
+                .featured_install_state = v.featured_install_state
+                .featured_active_task_id = v.featured_active_task_id
+                .inventory_error = v.inventory_error
+                .tasks_error = v.tasks_error
+                .selected_id = v.selected_id
+                .has_selected = v.has_selected
+                .selected_title = v.selected_title
+                .selected_title_zh = v.selected_title_zh
+                .selected_summary = v.selected_summary
+                .selected_icon = v.selected_icon
+                .selected_category = v.selected_category
+                .selected_provider = v.selected_provider
+                .selected_package_id = v.selected_package_id
+                .selected_scope = v.selected_scope
+                .selected_version = v.selected_version
+                .selected_can_install = v.selected_can_install
+                .selected_can_update = v.selected_can_update
+                .selected_can_uninstall = v.selected_can_uninstall
+                .selected_installed_version = v.selected_installed_version
+                .selected_previous_version = v.selected_previous_version
+                .selected_action_note = v.selected_action_note
+                .selected_install_state = v.selected_install_state
+                .selected_active_task_id = v.selected_active_task_id
+                .has_plan = v.has_plan
+                .plan_id = v.plan_id
+                .plan_op = v.plan_op
+                .plan_target_id = v.plan_target_id
+                .plan_title = v.plan_title
+                .plan_provider = v.plan_provider
+                .plan_source = v.plan_source
+                .plan_catalog_revision = v.plan_catalog_revision
+                .plan_version = v.plan_version
+                .plan_current_version = v.plan_current_version
+                .plan_install_path = v.plan_install_path
+                .plan_size_label = v.plan_size_label
+                .plan_requires_elevation = v.plan_requires_elevation
+                .plan_expired = v.plan_expired
+                .plan_can_confirm = v.plan_can_confirm
+                .last_task_id = v.last_task_id
+                .status_message = v.status_message
+            } else if .session_ready && .active_tasks_count > 0 {
                 .poll_ticks = .poll_ticks + 1
                 if .poll_ticks >= 2 {
                     .poll_ticks = 0
@@ -262,6 +345,7 @@ widget App {
             .tab_label = "发现"
         }
         .TabTasks -> {
+            .boot_loaded = true
             .active_tab = "tasks"
             .tab_label = "任务"
             .detail_open = false
@@ -312,6 +396,7 @@ widget App {
             .status_message = v.status_message
         }
         .TabInstalled -> {
+            .boot_loaded = true
             .active_tab = "installed"
             .tab_label = "已安装"
             .detail_open = false
@@ -345,6 +430,7 @@ widget App {
             .status_message = v.status_message
         }
         .ReloadAll -> {
+            .boot_loaded = true
             let v = store_reload().wait
             .session_ready = v.session_ready
             .session_state = v.session_state
@@ -2143,6 +2229,13 @@ widget App {
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                    if t.delta_summary != "" {
+                                        row {
+                                            style: "items-center gap-1.5"
+                                            icon (name: "zap", size: 13, style: "text-success shrink-0")
+                                            text t.delta_summary { style: ok_text }
                                         }
                                     }
                                     if t.install_path != "" {

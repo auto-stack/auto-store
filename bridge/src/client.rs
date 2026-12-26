@@ -435,6 +435,7 @@ pub struct TaskView {
     pub progress_stage: String,
     pub progress_percent: i64,
     pub progress_label: String,
+    pub delta_summary: String,
     pub reconciled_label: String,
     pub verified: bool,
 }
@@ -460,6 +461,7 @@ impl TaskView {
         o.insert("progress_stage", Value::Str(self.progress_stage.clone()));
         o.insert("progress_percent", Value::Int(self.progress_percent));
         o.insert("progress_label", Value::Str(self.progress_label.clone()));
+        o.insert("delta_summary", Value::Str(self.delta_summary.clone()));
         o.insert("reconciled_label", Value::Str(self.reconciled_label.clone()));
         o.insert("verified", Value::Bool(self.verified));
         o
@@ -777,6 +779,53 @@ pub fn format_task_progress(
     }
 }
 
+fn parse_count_after(text: &str, marker: &str) -> Option<i64> {
+    let idx = text.find(marker)?;
+    let rest = &text[idx + marker.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+pub fn format_delta_summary(stdout_tail: &str) -> String {
+    if !stdout_tail.contains("Incremental update reused ") {
+        return String::new();
+    }
+    let reused = parse_count_after(stdout_tail, "reused ").unwrap_or(0);
+    let patched = parse_count_after(stdout_tail, "patched ").unwrap_or(0);
+    let downloaded = parse_count_after(stdout_tail, "downloaded ").unwrap_or(0);
+    if let Some(wire_idx) = stdout_tail.find("(wire ") {
+        let rest = &stdout_tail[wire_idx + 6..];
+        if let Some(end_idx) = rest.find(')') {
+            let inner = &rest[..end_idx];
+            // "<wire> / <full> bytes, saved <pct>%"
+            if let Some((size_part, saved_part)) = inner.split_once(" bytes, saved ") {
+                let pct = saved_part.trim_end_matches('%').trim();
+                if let Some((w_str, f_str)) = size_part.split_once(" / ") {
+                    let wire = w_str.trim().parse::<i64>().ok();
+                    let full = f_str.trim().parse::<i64>().ok();
+                    if patched > 0 {
+                        return format!(
+                            "增量省流 {pct}% · 差分 {patched} 项 · 复用 {reused} 项 · 下载 {} / {}",
+                            format_bytes_label(wire),
+                            format_bytes_label(full)
+                        );
+                    }
+                    return format!(
+                        "增量省流 {pct}% · 本地复用 {reused} 项 · 下载 {} / {}",
+                        format_bytes_label(wire),
+                        format_bytes_label(full)
+                    );
+                }
+            }
+        }
+    }
+    if patched > 0 {
+        format!("增量更新 · 差分 {patched} 项 · 本地复用 {reused} 项 · 拉取 {downloaded} 项")
+    } else {
+        format!("增量更新 · 本地复用 {reused} 项 · 拉取 {downloaded} 项")
+    }
+}
+
 fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
     let task_id = v.get_str("task_id").unwrap_or("").to_string();
     let plan_id = v.get_str("plan_id").unwrap_or("").to_string();
@@ -844,6 +893,11 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         total_bytes,
         progress_percent_opt,
     );
+    let stdout_tail = v
+        .get("outcome")
+        .and_then(|o| o.get_str("stdout_tail"))
+        .unwrap_or("");
+    let delta_summary = format_delta_summary(stdout_tail);
 
     let (reconciled_label, verified) = reconcile_task_for_op(
         &op,
@@ -875,6 +929,7 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         progress_stage,
         progress_percent,
         progress_label,
+        delta_summary,
         reconciled_label,
         verified,
     }
@@ -3456,5 +3511,34 @@ mod tests {
             ("卸载失败".into(), false)
         );
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn parse_task_view_extracts_incremental_delta_summary() {
+        let patched = crate::json::parse(
+            r#"{"task_id":"t-inc1","plan_id":"p-1","id":"auto-store","op":"update","state":"succeeded","target":{"provider":"auto-pacs","package_id":"auto-store","scope":"user","source":"stable"},"outcome":{"program":"auto-pacs","argv":[],"exit_code":0,"stdout_tail":"Incremental update reused 2 files (140000 bytes) locally, patched 1 files (714 bytes), downloaded 1 files (265 bytes) via HTTP Range (wire 2114 / 1807412 bytes, saved 99.9%)."}}"#,
+        )
+        .unwrap();
+        let tv1 = parse_task_view(&patched, &[]);
+        assert_eq!(
+            tv1.delta_summary,
+            "增量省流 99.9% · 差分 1 项 · 复用 2 项 · 下载 2.1 KiB / 1.7 MiB"
+        );
+
+        let range_only = crate::json::parse(
+            r#"{"task_id":"t-inc2","plan_id":"p-2","id":"demo","op":"update","state":"succeeded","target":{"provider":"auto-pacs","package_id":"demo","scope":"user","source":"stable"},"outcome":{"program":"auto-pacs","argv":[],"exit_code":0,"stdout_tail":"Incremental update reused 3 files (500000 bytes) locally, patched 0 files (0 bytes), downloaded 1 files (1024 bytes) via HTTP Range (wire 2048 / 512000 bytes, saved 99.6%)."}}"#,
+        )
+        .unwrap();
+        let tv2 = parse_task_view(&range_only, &[]);
+        assert_eq!(
+            tv2.delta_summary,
+            "增量省流 99.6% · 本地复用 3 项 · 下载 2.0 KiB / 500.0 KiB"
+        );
+
+        let full = crate::json::parse(
+            r#"{"task_id":"t-full","plan_id":"p-3","id":"demo","op":"install","state":"succeeded","target":{"provider":"auto-pacs","package_id":"demo","scope":"user","source":"stable"},"outcome":{"program":"auto-pacs","argv":[],"exit_code":0,"stdout_tail":"Downloaded ZIP removed."}}"#,
+        )
+        .unwrap();
+        assert_eq!(parse_task_view(&full, &[]).delta_summary, "");
     }
 }
