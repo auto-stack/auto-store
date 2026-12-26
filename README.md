@@ -1,29 +1,33 @@
 # Auto Store · 软件中心
 
-Auto Store 是独立的 Auto 桌面应用，产品 ID 为 `auto-store`。用户可以在同一窗口查找软件、核对安装计划、查看任务和管理已安装应用。安装由 [AutoMan](../auto-man/README.md) 执行，官方产品由 [AutoPacs](../auto-pacs/README.md) 发行。
+Auto Store 是独立的 Auto 桌面应用，产品 ID 为 `auto-store`。用户可以在同一窗口查找软件、核对安装计划、一键安装/增量更新/回滚、保数据卸载并管理已安装应用。安装由 [AutoMan](../auto-man/README.md) 执行，官方产品由 [AutoPacs](../auto-pacs/README.md) 发行。
 
-当前已完成首期客户端实现（`pac.at`、`src/back/api.at`、`src/front/app.at`、零外部依赖回环桥 `bridge/` 与验证脚本 `tests/first_install.py` / `tests/first-install.ps1`）。尚无正式 Release、自身安装包或自动更新功能。Windows x64 真实 AutoPacs 安装与在线目录联验（V-04/V-05/V-06）待对应平台补证。
+当前已完成客户端、零依赖回环桥 `auto-store-bridge`、跨平台原生可信启动器 `auto-store`、Linux/Windows 打包脚本、GitHub Actions 发行工作流、增量差分更新与运行中自更新演练。尚未合入生产签名基线 `auto-pacs/catalog/approved-repositories.json` 并发布正式 `v0.1.0` Release；Windows x64 真实 AutoPacs 在线目录联验（V-04/V-05/V-06）及 Windows 实机安装包验证待 Windows 主机补证。
 
 ## 本地启动与验证
 
 ```bash
-# 1. 预构建零依赖回环桥（测试本身不编译）
-cargo build --offline --manifest-path bridge/Cargo.toml
+# 1. 构建零依赖回环桥与原生启动器（debug / release）
 cargo test --offline --manifest-path bridge/Cargo.toml
+cargo build --offline --release --manifest-path bridge/Cargo.toml
 
-# 2. 启动受信任的 AutoMan 宿主（非默认端口）后启动桥并注入会话地址与凭据
+# 2. 单命令启动（自动拉起临时鉴权 auto-install-ui-host 与回环桥，UI 进程不持有凭据）
+./bridge/target/release/auto-store
+# 可选覆盖：AUTO_STORE_HOST_BIN / AUTO_STORE_AUTO_BIN / AUTO_STORE_UI_TOOL_BIN
+
+# 3. 也可由外部可信宿主直接注入会话地址与凭据
 AUTO_STORE_SERVICE_URL=http://127.0.0.1:<host-port> \
 AUTO_STORE_SESSION_CRED=<session-cred> \
-./bridge/target/debug/auto-store-bridge
+./bridge/target/release/auto-store
 
-# 3. 通过 service 拓扑启动独立窗口（UI 进程不持有凭据）
-AUTO_UI_BACK_TOPOLOGY=service \
-AUTO_HTTP_BASE=http://127.0.0.1:<bridge-port> \
-auto run -r av
+# 4. 打包便携发行包（Linux / Windows）
+bun scripts/package-linux.mjs --output-dir <out> --commit <40-hex> --tag v0.1.0 --packager <pacs-packager>
+pwsh -NoProfile -File scripts/package-windows.ps1 -OutputDir <out> -Commit <40-hex> -Tag v0.1.0 -Packager <pacs-packager>
 
-# 4. 验证脚本（Windows 使用 pwsh -NoProfile -File tests/first-install.ps1 -Mode Fixture|Integration）
+# 5. 验证脚本（Windows 使用 pwsh -NoProfile -File tests/first-install.ps1 -Mode Fixture|Integration）
 python3 tests/first_install.py --mode fixture
 python3 tests/first_install.py --mode integration --allow-linux-v06-defer
+PACS_PACKAGER=<pacs-packager> python3 tests/packaged_launch.py
 ```
 
 ## 文档导航

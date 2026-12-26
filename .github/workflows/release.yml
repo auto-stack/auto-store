@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package (${{ matrix.os_label }}/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os_label: linux
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            os_label: linux
+            arch: aarch64
+          - runner: windows-latest
+            os_label: windows
+            arch: x86_64
+
+    steps:
+      - name: Checkout auto-store
+        uses: actions/checkout@v4
+        with:
+          path: auto-store
+
+      - name: Checkout auto-pacs
+        uses: actions/checkout@v4
+        with:
+          repository: auto-stack/auto-pacs
+          path: auto-pacs
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Test bridge and launcher
+        working-directory: auto-store
+        run: cargo test --manifest-path bridge/Cargo.toml
+
+      - name: Build release binaries
+        working-directory: auto-store
+        run: cargo build --release --manifest-path bridge/Cargo.toml
+
+      - name: Prepare AutoPacs packager tools
+        shell: bash
+        run: |
+          PREP_DIR="${RUNNER_TEMP}/pacs-prep"
+          bun auto-pacs/scripts/prepare-payload-tools.mjs --out "${PREP_DIR}"
+          echo "PACS_PACKAGER=${PREP_DIR}/build-packager/pacs-packager" >> "${GITHUB_ENV}"
+          echo "PACS_PREP_DIR=${PREP_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Package Linux bundle
+        if: matrix.os_label == 'linux'
+        working-directory: auto-store
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${TAG}" != v* ]]; then TAG="v0.0.0-manual"; fi
+          bun scripts/package-linux.mjs \
+            --output-dir "${RUNNER_TEMP}/dist" \
+            --commit "${GITHUB_SHA}" \
+            --tag "${TAG}" \
+            --arch "${{ matrix.arch }}" \
+            --packager "${PACS_PACKAGER}"
+
+      - name: Package Windows bundle
+        if: matrix.os_label == 'windows'
+        working-directory: auto-store
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notlike 'v*') { $tag = 'v0.0.0-manual' }
+          ./scripts/package-windows.ps1 `
+            -OutputDir "$env:RUNNER_TEMP\dist" `
+            -Commit $env:GITHUB_SHA `
+            -Tag $tag `
+            -Arch "${{ matrix.arch }}" `
+            -Packager $env:PACS_PACKAGER
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-store-${{ matrix.os_label }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.filemap.json
+            ${{ runner.temp }}/dist/artifact.json
+            ${{ runner.temp }}/dist/*.release-manifest.json
+          if-no-files-found: error
+
+      - name: Attach assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          ASSETS=("${RUNNER_TEMP}"/dist/*.zip "${RUNNER_TEMP}"/dist/*.filemap.json "${RUNNER_TEMP}"/dist/artifact.json "${RUNNER_TEMP}"/dist/*.release-manifest.json)
+          gh release upload "${GITHUB_REF_NAME}" "${ASSETS[@]}" --clobber || \
+            gh release create "${GITHUB_REF_NAME}" "${ASSETS[@]}" --generate-notes

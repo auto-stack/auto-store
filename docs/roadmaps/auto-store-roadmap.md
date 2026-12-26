@@ -27,7 +27,7 @@
 
 | 阶段 | 前置 | 退出条件 |
 |---|---|---|
-| 二 · Store 自身上架 | 仓库所有者补远端，首期窗口可用，Pacs 005 打包工具可用，已确定兼容宿主和发行版本 | 验证 Store 独立 ZIP 与公开 Release。经审核的正式目录、网页详情和 CLI 指向同一制品。已有可信 AutoMan 的机器可以首次安装并运行 `auto-store`。 |
+| 二 · Store 自身上架 | 仓库所有者补远端，首期窗口可用，Pacs 005 打包工具可用，已确定兼容宿主和发行版本 | **工程就绪（待生产签发）**：已交付跨平台原生启动器 `auto-store`、`scripts/package-linux.mjs`、`scripts/package-windows.ps1`、`.github/workflows/release.yml` 及解包直启验证 `tests/packaged_launch.py`；剩余外部动作：合入 `auto-pacs/catalog/approved-repositories.json`、推送正式 tag 生成 Release、Windows x64 实机验证、由签名密钥持有者发布至 `pacs.auto-lang.cn`。 |
 | 三 · 应用管理与自身更新 | [AutoMan 路线](../../../auto-man/docs/roadmaps/auto-install-roadmap.md#store-phase-1)提供可信启动、升级、保数据卸载、失败回滚和更新策略 | 按服务能力逐项开放操作。两版本 Store 在旧版运行时完成准备，重启切换，失败可恢复旧版，CLI 和其他应用可继续使用。 |
 | 四 · 大众首装与桌面入口 | AutoMan M3、平台适配与嵌入授权就绪 | 无开发工具的用户从可信引导包进入 Store。Launcher 和设置调用同版组件，旧入口完成兼容切换。 |
 | 五 · 扩展来源与平台 | WinGet、Nix、系统安装器和其他平台各自完成真实验收 | 按来源与范围展示可用动作。AutoInput 区分机器注册、原用户启用和词典保留。每个平台单独提供安装、重启和卸载证据。 |

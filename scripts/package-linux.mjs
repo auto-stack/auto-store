@@ -1,11 +1,12 @@
 // Package a self-contained portable Linux bundle for Auto Store via AutoPacs.
 // Usage:
 //   bun scripts/package-linux.mjs --output-dir <dir> --commit <40-hex> --tag <vX.Y.Z>
-//     [--bridge <path>] [--patch-from-dir <oldBundleDir>] [--packager <pacs-packager>]
-//     [--products <products.at>] [--approvals <approved-repositories.json>]
-//     [--release-notes <text>] [--arch <aarch64|x86_64>]
+//     [--bridge <path>] [--launcher <path>] [--patch-from-dir <oldBundleDir>]
+//     [--packager <pacs-packager>] [--products <products.at>]
+//     [--approvals <approved-repositories.json>] [--release-notes <text>]
+//     [--arch <aarch64|x86_64>]
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,36 +17,25 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pacsRoot = resolve(repoRoot, "..", "auto-pacs");
 const hostArch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch;
 
-function buildLauncherScript(version) {
-  return `#!/bin/sh
-# auto-store portable Linux launcher v${version}
-set -eu
-APP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-case "\${1:-}" in
-  --version)
-    printf '%s\\n' "${version}"
-    exit 0
-    ;;
-  --self-check)
-    [ -x "$APP_DIR/auto-store-bridge" ] || { echo "missing auto-store-bridge" >&2; exit 1; }
-    [ -f "$APP_DIR/src/front/app.at" ] || { echo "missing src/front/app.at" >&2; exit 1; }
-    [ -f "$APP_DIR/src/back/api.at" ] || { echo "missing src/back/api.at" >&2; exit 1; }
-    printf 'ok %s\\n' "${version}"
-    exit 0
-    ;;
-  --hold)
-    READY_FILE="\${2:?missing ready file}"
-    STOP_FILE="\${3:?missing stop file}"
-    printf '%s\\n' "${version}|$$|$APP_DIR" > "$READY_FILE"
-    while [ ! -f "$STOP_FILE" ]; do
-      sleep 0.05
-    done
-    printf 'stopped %s\\n' "${version}"
-    exit 0
-    ;;
-esac
-exec "$APP_DIR/auto-store-bridge" "$@"
-`;
+function defaultBridgePath() {
+  const release = join(repoRoot, "bridge", "target", "release", "auto-store-bridge");
+  if (existsSync(release)) return release;
+  return join(repoRoot, "bridge", "target", "debug", "auto-store-bridge");
+}
+
+function copyThemesDir(srcDir, dstDir) {
+  if (!existsSync(srcDir)) throw new Error(`missing vendor/themes directory: ${srcDir}`);
+  mkdirSync(dstDir, { recursive: true });
+  for (const name of readdirSync(srcDir)) {
+    const src = join(srcDir, name);
+    const stat = lstatSync(src);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`symlink is not allowed in vendor/themes: ${src}`);
+    }
+    if (stat.isFile()) {
+      cpSync(src, join(dstDir, name));
+    }
+  }
 }
 
 export function packageAutoStoreLinux({
@@ -54,7 +44,8 @@ export function packageAutoStoreLinux({
   tag,
   version,
   arch = hostArch,
-  bridge = join(repoRoot, "bridge", "target", "debug", "auto-store-bridge"),
+  bridge,
+  launcher,
   patchFromDir,
   packager = process.env.PACS_PACKAGER,
   products = join(pacsRoot, "catalog", "products.at"),
@@ -64,8 +55,11 @@ export function packageAutoStoreLinux({
   if (!outputDir) throw new Error("--output-dir is required");
   if (!commit || !/^[0-9a-f]{40}$/u.test(commit)) throw new Error("--commit must be 40 lowercase hex chars");
   if (!tag) throw new Error("--tag is required");
-  const bridgeFull = resolve(bridge);
+
+  const bridgeFull = resolve(bridge ?? defaultBridgePath());
   if (!existsSync(bridgeFull)) throw new Error(`missing auto-store-bridge binary: ${bridgeFull}`);
+  const launcherFull = resolve(launcher ?? join(dirname(bridgeFull), "auto-store"));
+  if (!existsSync(launcherFull)) throw new Error(`missing auto-store launcher binary: ${launcherFull}`);
 
   const stage = mkdtempSync(join(tmpdir(), "auto-store-pkg-"));
   try {
@@ -84,9 +78,10 @@ export function packageAutoStoreLinux({
     );
 
     cpSync(bridgeFull, join(inputDir, "auto-store-bridge"));
-    writeFileSync(join(inputDir, "auto-store"), buildLauncherScript(effectiveVersion), { mode: 0o755 });
+    cpSync(launcherFull, join(inputDir, "auto-store"));
     cpSync(join(repoRoot, "src", "front", "app.at"), join(inputDir, "src", "front", "app.at"));
     cpSync(join(repoRoot, "src", "back", "api.at"), join(inputDir, "src", "back", "api.at"));
+    copyThemesDir(join(repoRoot, "vendor", "themes"), join(inputDir, "vendor", "themes"));
     cpSync(effectivePac, join(inputDir, "pac.at"));
 
     return packagePayload({
@@ -119,6 +114,7 @@ function main() {
       version: { type: "string" },
       arch: { type: "string" },
       bridge: { type: "string" },
+      launcher: { type: "string" },
       "patch-from-dir": { type: "string" },
       packager: { type: "string" },
       products: { type: "string" },
@@ -133,6 +129,7 @@ function main() {
     version: values.version,
     arch: values.arch,
     bridge: values.bridge,
+    launcher: values.launcher,
     patchFromDir: values["patch-from-dir"],
     packager: values.packager,
     products: values.products,

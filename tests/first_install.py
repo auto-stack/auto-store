@@ -826,7 +826,7 @@ def mode_fixture(args: argparse.Namespace, art_dir: Path) -> dict:
                 auto_bin,
                 tool_bin,
                 u,
-                "3:clickmsg:0:ReloadAll,300:close",
+                "180:clickmsg:0:ReloadAll,300:close",
                 art_dir,
                 "fix-v01-win",
                 hold_ms=10000,
@@ -1041,7 +1041,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 assert cp_cat.returncode == 0
                 # Real AV window against live auto-install-ui-host via auto-store-bridge
                 rc, trace, ev, out = run_av_window(
-                    auto_bin, tool_bin, u_ok, "3:clickmsg:0:ReloadAll,300:close", art_dir, "int-v01-win", hold_ms=10000
+                    auto_bin, tool_bin, u_ok, "180:clickmsg:0:ReloadAll,300:close", art_dir, "int-v01-win", hold_ms=10000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
                 events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}
@@ -1094,7 +1094,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 assert tasks[tid]["reconciled_label"] == "安装完成" and tasks[tid]["verified"] is True, tasks[tid]
 
                 rc, trace, ev, out = run_av_window(
-                    auto_bin, tool_bin, u2, "60:clickmsg:0:TabTasks,300:close", art_dir, "int-v04-reopen", hold_ms=10000
+                    auto_bin, tool_bin, u2, "180:clickmsg:0:TabTasks,300:close", art_dir, "int-v04-reopen", hold_ms=10000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
                 events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}

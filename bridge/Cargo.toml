@@ -2,7 +2,22 @@
 name = "auto-store-bridge"
 version = "0.1.0"
 edition = "2021"
-description = "Zero-dependency loopback HTTP bridge for Auto Store (auto.install/1)"
+default-run = "auto-store-bridge"
+description = "Zero-dependency loopback HTTP bridge and trusted launcher for Auto Store (auto.install/1)"
 license = "MIT"
 
+[[bin]]
+name = "auto-store-bridge"
+path = "src/main.rs"
+
+[[bin]]
+name = "auto-store"
+path = "src/launcher.rs"
+
 [dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
