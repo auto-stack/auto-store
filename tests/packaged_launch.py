@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -117,6 +118,12 @@ def main() -> int:
     if not prod_approvals.is_file() or not products_at.is_file():
         raise RuntimeError("preparation failure: auto-pacs catalog files missing")
 
+    pac_text = (REPO_ROOT / "pac.at").read_text(encoding="utf-8")
+    ver_match = re.search(r'version:\s*"([^"]+)"', pac_text)
+    assert ver_match, "failed to read version from pac.at"
+    pkg_version = ver_match.group(1)
+    pkg_tag = f"v{pkg_version}"
+
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="auto-store-pkglaunch-") as tmp:
         root = Path(tmp)
@@ -131,8 +138,8 @@ def main() -> int:
             str(REPO_ROOT / "scripts/package-linux.mjs"),
             "--output-dir", str(out_dir),
             "--commit", "a" * 40,
-            "--tag", "v0.1.0",
-            "--version", "0.1.0",
+            "--tag", pkg_tag,
+            "--version", pkg_version,
             "--bridge", str(bridge_bin),
             "--launcher", str(launcher_bin),
             "--products", str(products_at),
@@ -170,10 +177,10 @@ def main() -> int:
         os.chmod(packed_bridge, 0o755)
 
         ver = subprocess.run([str(packed_launcher), "--version"], capture_output=True, text=True, timeout=5)
-        assert ver.returncode == 0 and ver.stdout.strip() == "0.1.0", f"--version: {ver.returncode} {ver.stdout} {ver.stderr}"
+        assert ver.returncode == 0 and ver.stdout.strip() == pkg_version, f"--version: {ver.returncode} {ver.stdout} {ver.stderr}"
 
         chk = subprocess.run([str(packed_launcher), "--self-check"], capture_output=True, text=True, timeout=5)
-        assert chk.returncode == 0 and chk.stdout.strip() == "ok 0.1.0", f"--self-check: {chk.returncode} {chk.stdout} {chk.stderr}"
+        assert chk.returncode == 0 and chk.stdout.strip() == f"ok {pkg_version}", f"--self-check: {chk.returncode} {chk.stdout} {chk.stderr}"
 
         # Track ephemeral session dirs before launch.
         sys_tmp = Path(tempfile.gettempdir())
@@ -208,7 +215,7 @@ def main() -> int:
             "TMPDIR": str(root / "sess-tmp"),
             "AUTO_UI_ACE_ENTRY_TRACE": str(trace),
             "AUTO_UI_EVIDENCE_PATH": str(ev_path),
-            "AUTO_UI_SCRIPT": "60:clickmsg:0:ReloadAll,300:close",
+            "AUTO_UI_SCRIPT": "180:clickmsg:0:ReloadAll,300:close",
             "AUTO_UI_HOLD_MS": "10000",
             "AUTO_UI_MIN_FRAMES": "1",
         })

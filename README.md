@@ -2,7 +2,7 @@
 
 Auto Store 是独立的 Auto 桌面应用，产品 ID 为 `auto-store`。用户可以在同一窗口查找软件、核对安装计划、一键安装/增量更新/回滚、保数据卸载并管理已安装应用。安装由 [AutoMan](../auto-man/README.md) 执行，官方产品由 [AutoPacs](../auto-pacs/README.md) 发行。
 
-当前已完成客户端、零依赖回环桥 `auto-store-bridge`、跨平台原生可信启动器 `auto-store`、Linux/Windows 打包脚本、GitHub Actions 发行工作流、增量差分更新与运行中自更新演练。尚未合入生产签名基线 `auto-pacs/catalog/approved-repositories.json` 并发布正式 `v0.1.0` Release；Windows x64 真实 AutoPacs 在线目录联验（V-04/V-05/V-06）及 Windows 实机安装包验证待 Windows 主机补证。
+当前已完成客户端、零依赖回环桥 `auto-store-bridge`、跨平台原生可信启动器 `auto-store`、Linux/Windows 打包脚本、GitHub Actions 发行工作流、AutoOS 高清图标内置、增量差分更新与运行中自更新演练。`auto-store` 已核准合入 `auto-pacs/catalog/approved-repositories.json`，当前准备发布 `v0.1.1` 双 Linux 平台（`linux/aarch64`、`linux/x86_64`）制品；GitHub Release 附件上传、Windows x64 真实 AutoPacs 在线目录联验（V-04/V-05/V-06）、Windows 打包与 `official-20261223` 签发上线由 Windows 发布主机触发。
 
 ## 本地启动与验证
 
@@ -21,8 +21,8 @@ AUTO_STORE_SESSION_CRED=<session-cred> \
 ./bridge/target/release/auto-store
 
 # 4. 打包便携发行包（Linux / Windows）
-bun scripts/package-linux.mjs --output-dir <out> --commit <40-hex> --tag v0.1.0 --packager <pacs-packager>
-pwsh -NoProfile -File scripts/package-windows.ps1 -OutputDir <out> -Commit <40-hex> -Tag v0.1.0 -Packager <pacs-packager>
+bun scripts/package-linux.mjs --output-dir <out> --commit <40-hex> --tag v0.1.1 --packager <pacs-packager>
+pwsh -NoProfile -File scripts/package-windows.ps1 -OutputDir <out> -Commit <40-hex> -Tag v0.1.1 -Packager <pacs-packager>
 
 # 5. 验证脚本（Windows 使用 pwsh -NoProfile -File tests/first-install.ps1 -Mode Fixture|Integration）
 python3 tests/first_install.py --mode fixture

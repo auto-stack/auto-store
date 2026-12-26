@@ -1,6 +1,6 @@
 [package]
 name = "auto-store-bridge"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 default-run = "auto-store-bridge"
 description = "Zero-dependency loopback HTTP bridge and trusted launcher for Auto Store (auto.install/1)"

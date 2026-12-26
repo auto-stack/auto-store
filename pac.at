@@ -1,6 +1,6 @@
 // Auto Store desktop software center (auto.install/1)
 name: "auto-store"
-version: "0.1.0"
+version: "0.1.1"
 description: "Auto Store desktop software center consuming AutoMan auto.install/1"
 
 scene: "ui"
@@ -18,6 +18,6 @@ pacs {
     id: "auto-store"
     repository: "https://github.com/auto-stack/auto-store"
     delivery: "user-zip"
-    release_notes: "支持自动检查更新、增量差分升级、一键回滚、保数据卸载、分类筛选与实时下载进度"
+    release_notes: "内置 AutoOS 高清亮暗双色应用图标，优化顶栏、等高卡片与侧边栏底部布局；支持自动检查更新、增量差分升级、一键回滚、保数据卸载、分类筛选与实时下载进度"
     keywords: ["store", "install", "商店", "软件中心"]
 }
