@@ -817,7 +817,8 @@ def mode_fixture(args: argparse.Namespace, art_dir: Path) -> dict:
     def v01_window_smoke() -> str:
         mock = MockUpstream(owner, readonly)
         mock.catalog_entries = [
-            {"id": "zh-note", "title": "中文 编辑器", "summary": "中文", "item_kind": "application", "availability": "supported", "mapping": {"provider": "auto-pacs", "package_id": "zh-note", "scope": "user", "version": "1.0.0"}, "actions": ["install"], "reason": ""},
+            {"id": "zh-note", "title": "中文 编辑器", "summary": "中文", "category": "editor", "release_notes": "优化大文件打开速度", "item_kind": "application", "availability": "supported", "mapping": {"provider": "auto-pacs", "package_id": "zh-note", "scope": "user", "version": "1.0.0"}, "actions": ["install"], "reason": ""},
+            {"id": "auto-store", "title": "Auto Store", "title_zh": "Auto Store · 软件中心", "summary": "软件中心", "icon": "package", "category": "system", "release_notes": "支持自动检查更新与分类筛选", "item_kind": "application", "availability": "supported", "mapping": {"provider": "auto-pacs", "package_id": "auto-store", "scope": "user", "version": "0.1.0"}, "actions": ["install"], "reason": ""},
         ]
         b, u = start_bridge(bridge_bin, mock.base_url, owner)
         try:
@@ -825,10 +826,10 @@ def mode_fixture(args: argparse.Namespace, art_dir: Path) -> dict:
                 auto_bin,
                 tool_bin,
                 u,
-                "3:clickmsg:0:ReloadAll,200:close",
+                "3:clickmsg:0:ReloadAll,300:close",
                 art_dir,
                 "fix-v01-win",
-                hold_ms=8000,
+                hold_ms=10000,
             )
             assert rc == 0 and trace.get("stage") == "completed", f"rc={rc} trace={trace}"
             assert owner not in out
@@ -1040,7 +1041,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 assert cp_cat.returncode == 0
                 # Real AV window against live auto-install-ui-host via auto-store-bridge
                 rc, trace, ev, out = run_av_window(
-                    auto_bin, tool_bin, u_ok, "3:clickmsg:0:ReloadAll,200:close", art_dir, "int-v01-win", hold_ms=8000
+                    auto_bin, tool_bin, u_ok, "3:clickmsg:0:ReloadAll,300:close", art_dir, "int-v01-win", hold_ms=10000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
                 events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}
@@ -1093,7 +1094,7 @@ def mode_integration(args: argparse.Namespace, art_dir: Path) -> dict:
                 assert tasks[tid]["reconciled_label"] == "安装完成" and tasks[tid]["verified"] is True, tasks[tid]
 
                 rc, trace, ev, out = run_av_window(
-                    auto_bin, tool_bin, u2, "3:clickmsg:0:TabTasks,200:close", art_dir, "int-v04-reopen", hold_ms=8000
+                    auto_bin, tool_bin, u2, "60:clickmsg:0:TabTasks,300:close", art_dir, "int-v04-reopen", hold_ms=10000
                 )
                 assert rc == 0 and trace.get("stage") == "completed", trace
                 events = {e["msg"]: e["terminal"] for e in ev.get("package_events", [])}

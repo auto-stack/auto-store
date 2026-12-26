@@ -161,6 +161,10 @@ fn handle_request(client: &StoreClient, method: &str, path: &str, params: &BTree
             let filter = parsed_body.get_str("filter").unwrap_or("all");
             (200, client.set_filter(filter))
         }
+        ("POST", "/api/store/category") => {
+            let category = parsed_body.get_str("category").unwrap_or("all");
+            (200, client.set_category(category))
+        }
         ("POST", "/api/store/cancel-plan") => (200, client.cancel_plan()),
         ("POST", "/api/store/plan") => {
             let id = parsed_body.get_str("id").unwrap_or("");

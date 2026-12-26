@@ -262,6 +262,7 @@ pub struct CatalogEntryView {
     pub summary: String,
     pub icon: String,
     pub category: String,
+    pub release_notes: String,
     pub item_kind: String,
     pub availability: String,
     pub provider: String,
@@ -305,6 +306,7 @@ impl CatalogEntryView {
         o.insert("summary", Value::Str(self.summary.clone()));
         o.insert("icon", Value::Str(self.icon.clone()));
         o.insert("category", Value::Str(self.category.clone()));
+        o.insert("release_notes", Value::Str(self.release_notes.clone()));
         o.insert("item_kind", Value::Str(self.item_kind.clone()));
         o.insert("availability", Value::Str(self.availability.clone()));
         o.insert("provider", Value::Str(self.provider.clone()));
@@ -478,6 +480,7 @@ struct InnerState {
     service_port: Option<u16>,
     query: String,
     active_filter: String,
+    active_category: String,
     latest_query_rev: u64,
     applied_query_rev: u64,
     catalog_revision: String,
@@ -581,6 +584,7 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         icon_raw.to_string()
     };
     let category = v.get_str("category").unwrap_or("").to_string();
+    let release_notes = v.get_str("release_notes").unwrap_or("").to_string();
     let item_kind = v.get_str("item_kind").unwrap_or("").to_string();
     let availability = v.get_str("availability").unwrap_or("").to_string();
     let reason = v.get_str("reason").unwrap_or("").to_string();
@@ -661,6 +665,7 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
         summary,
         icon,
         category,
+        release_notes,
         item_kind,
         availability,
         provider,
@@ -2210,6 +2215,18 @@ impl StoreClient {
         self.view()
     }
 
+    pub fn set_category(&self, category: &str) -> Value {
+        let normalized = match category.trim() {
+            "browser" | "editor" | "system" => category.trim().to_string(),
+            _ => "all".to_string(),
+        };
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.active_category = normalized;
+        }
+        self.view()
+    }
+
     pub fn poll_status(&self) -> Value {
         let ready = self.inner.lock().unwrap().session_ready;
         if ready {
@@ -2372,6 +2389,10 @@ impl StoreClient {
             "updates" | "installable" | "installed" | "other" => st.active_filter.as_str(),
             _ => "all",
         };
+        let active_category = match st.active_category.as_str() {
+            "browser" | "editor" | "system" => st.active_category.as_str(),
+            _ => "all",
+        };
         let count_all = all_entries.len();
         let count_updates = all_entries
             .iter()
@@ -2399,6 +2420,9 @@ impl StoreClient {
             .iter()
             .filter(|e| e.install_state == "unavailable")
             .count();
+        let cat_count_browser = all_entries.iter().filter(|e| e.category == "browser").count();
+        let cat_count_editor = all_entries.iter().filter(|e| e.category == "editor").count();
+        let cat_count_system = all_entries.iter().filter(|e| e.category == "system").count();
         let visible_entries: Vec<Value> = all_entries
             .iter()
             .filter(|e| match active_filter {
@@ -2413,6 +2437,10 @@ impl StoreClient {
                 ),
                 "other" => e.install_state == "unavailable",
                 _ => true,
+            })
+            .filter(|e| match active_category {
+                "all" => true,
+                cat => e.category == cat,
             })
             .map(CatalogEntryView::to_value)
             .collect();
@@ -2473,6 +2501,11 @@ impl StoreClient {
             .or_else(|| all_entries.first());
 
         out.insert("active_filter", Value::Str(active_filter.to_string()));
+        out.insert("active_category", Value::Str(active_category.to_string()));
+        out.insert("cat_all_label", Value::Str(format!("全部品类 ({count_all})")));
+        out.insert("cat_browser_label", Value::Str(format!("浏览器 ({cat_count_browser})")));
+        out.insert("cat_editor_label", Value::Str(format!("编辑器 ({cat_count_editor})")));
+        out.insert("cat_system_label", Value::Str(format!("系统工具 ({cat_count_system})")));
         out.insert(
             "entries",
             Value::Array(all_entries.iter().map(CatalogEntryView::to_value).collect()),
@@ -2531,6 +2564,10 @@ impl StoreClient {
         out.insert(
             "featured_category",
             Value::Str(featured.map(|e| e.category.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "featured_release_notes",
+            Value::Str(featured.map(|e| e.release_notes.clone()).unwrap_or_default()),
         );
         out.insert(
             "featured_version",
@@ -2605,6 +2642,10 @@ impl StoreClient {
         out.insert(
             "selected_category",
             Value::Str(selected.as_ref().map(|e| e.category.clone()).unwrap_or_default()),
+        );
+        out.insert(
+            "selected_release_notes",
+            Value::Str(selected.as_ref().map(|e| e.release_notes.clone()).unwrap_or_default()),
         );
         out.insert(
             "selected_provider",
@@ -3540,5 +3581,47 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parse_task_view(&full, &[]).delta_summary, "");
+    }
+
+    #[test]
+    fn category_filter_and_release_notes_work() {
+        let client = StoreClient::new(Config {
+            service_url: "http://127.0.0.1:17999".into(),
+            session_cred: "tok".into(),
+            timeout: Duration::from_secs(2),
+        });
+        {
+            let mut st = client.inner.lock().unwrap();
+            let raw_b = crate::json::parse(
+                r#"{"id":"auto-scape","title":"AutoScape","category":"browser","release_notes":"新增标签分组","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"auto-scape","scope":"user","version":"0.2.0"},"actions":["install"]}"#,
+            ).unwrap();
+            let raw_e = crate::json::parse(
+                r#"{"id":"auto-edit","title":"AutoEdit","category":"editor","release_notes":"优化大文件打开","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"auto-edit","scope":"user","version":"0.6.0"},"actions":["install"]}"#,
+            ).unwrap();
+            let raw_s = crate::json::parse(
+                r#"{"id":"auto-explorer","title":"AutoExplorer","category":"system","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"auto-explorer","scope":"user","version":"0.1.0"},"actions":["install"]}"#,
+            ).unwrap();
+            st.entries = vec![
+                parse_catalog_entry(&raw_b),
+                parse_catalog_entry(&raw_e),
+                parse_catalog_entry(&raw_s),
+            ];
+        }
+        let v_all = client.view();
+        assert_eq!(v_all.get_str("cat_all_label"), Some("全部品类 (3)"));
+        assert_eq!(v_all.get_str("cat_browser_label"), Some("浏览器 (1)"));
+        assert_eq!(v_all.get_str("cat_editor_label"), Some("编辑器 (1)"));
+        assert_eq!(v_all.get_str("cat_system_label"), Some("系统工具 (1)"));
+        assert_eq!(v_all.get_str("featured_release_notes"), Some("新增标签分组"));
+
+        let v_ed = client.set_category("editor");
+        assert_eq!(v_ed.get_str("active_category"), Some("editor"));
+        let vis = v_ed.get_array("visible_entries").unwrap();
+        assert_eq!(vis.len(), 1);
+        assert_eq!(vis[0].get_str("id"), Some("auto-edit"));
+        assert_eq!(vis[0].get_str("release_notes"), Some("优化大文件打开"));
+
+        let v_sel = client.select_item("auto-scape");
+        assert_eq!(v_sel.get_str("selected_release_notes"), Some("新增标签分组"));
     }
 }

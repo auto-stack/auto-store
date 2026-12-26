@@ -9,6 +9,7 @@ pub type CatalogEntry {
     summary str
     icon str
     category str
+    release_notes str
     item_kind str
     availability str
     provider str
@@ -72,6 +73,7 @@ pub type StoreView {
     host_platform str
     query str
     active_filter str
+    active_category str
     catalog_revision str
     catalog_error str
     selected_id str
@@ -99,6 +101,10 @@ pub type StoreView {
     filter_installable_label str
     filter_installed_label str
     filter_other_label str
+    cat_all_label str
+    cat_browser_label str
+    cat_editor_label str
+    cat_system_label str
     has_featured bool
     featured_id str
     featured_title str
@@ -106,6 +112,7 @@ pub type StoreView {
     featured_summary str
     featured_icon str
     featured_category str
+    featured_release_notes str
     featured_version str
     featured_provider str
     featured_can_install bool
@@ -120,6 +127,7 @@ pub type StoreView {
     selected_summary str
     selected_icon str
     selected_category str
+    selected_release_notes str
     selected_provider str
     selected_package_id str
     selected_scope str
@@ -160,6 +168,7 @@ fn missing_view(msg str) StoreView {
         host_platform: "",
         query: "",
         active_filter: "all",
+        active_category: "all",
         catalog_revision: "",
         catalog_error: "",
         selected_id: "",
@@ -187,6 +196,10 @@ fn missing_view(msg str) StoreView {
         filter_installable_label: "官方可装 (0)",
         filter_installed_label: "已安装 (0)",
         filter_other_label: "其他来源 (0)",
+        cat_all_label: "全部品类 (0)",
+        cat_browser_label: "浏览器 (0)",
+        cat_editor_label: "编辑器 (0)",
+        cat_system_label: "系统工具 (0)",
         has_featured: false,
         featured_id: "",
         featured_title: "",
@@ -194,6 +207,7 @@ fn missing_view(msg str) StoreView {
         featured_summary: "",
         featured_icon: "package",
         featured_category: "",
+        featured_release_notes: "",
         featured_version: "",
         featured_provider: "",
         featured_can_install: false,
@@ -208,6 +222,7 @@ fn missing_view(msg str) StoreView {
         selected_summary: "",
         selected_icon: "package",
         selected_category: "",
+        selected_release_notes: "",
         selected_provider: "",
         selected_package_id: "",
         selected_scope: "",
@@ -266,6 +281,11 @@ pub fn store_select(id str) StoreView {
 
 #[api(method = "POST", path = "/api/store/filter")]
 pub fn store_filter(filter str) StoreView {
+    return missing_view("未连接安装服务")
+}
+
+#[api(method = "POST", path = "/api/store/category")]
+pub fn store_category(category str) StoreView {
     return missing_view("未连接安装服务")
 }
 
