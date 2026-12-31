@@ -860,6 +860,7 @@ dependencies = [
 name = "auto-store"
 version = "0.1.1"
 dependencies = [
+ "auto-host-runtime",
  "auto-man-install",
  "auto-man-install-ui",
  "auto-store-bridge",

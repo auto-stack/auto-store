@@ -8,6 +8,8 @@ publish = false
 auto-store-bridge = { path = "../bridge" }
 auto-man-install = { path = "../../auto-man/crates/auto-man-install" }
 auto-man-install-ui = { path = "../../auto-man/crates/auto-man-install-ui" }
+# AutoUI's generated prelude calls the host runtime's Regex helpers directly.
+auto-host-runtime = { path = "../../auto-lang/crates/auto-host-runtime" }
 auto-ui-runtime = { path = "../../auto-ui/crates/auto-ui-runtime" }
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
