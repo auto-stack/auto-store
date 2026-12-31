@@ -3,24 +3,6 @@
 version = 4
 
 [[package]]
-name = "a2r-std"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "futures",
- "getrandom 0.2.17",
- "redis",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tokio",
- "zip",
-]
-
-[[package]]
 name = "ab_glyph"
 version = "0.2.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -67,23 +49,6 @@ dependencies = [
  "static_assertions",
  "windows 0.62.2",
  "windows-core 0.62.2",
-]
-
-[[package]]
-name = "ace-a2x-core"
-version = "0.1.0"
-dependencies = [
- "ace-core",
- "ace-foreign-contract",
-]
-
-[[package]]
-name = "ace-a2x-rust"
-version = "0.1.0"
-dependencies = [
- "ace-a2x-core",
- "ace-core",
- "ace-foreign-contract",
 ]
 
 [[package]]
@@ -727,14 +692,11 @@ dependencies = [
 name = "auto-generation-core"
 version = "0.1.0"
 dependencies = [
- "ace-a2x-rust",
  "ace-foreign-contract",
  "auto-ace-config",
  "auto-api-contract",
- "auto-bindgen",
  "auto-host-runtime",
  "auto-project-model",
- "auto-stdlib-assembly",
  "auto-val",
  "lazy_static",
  "miette",
@@ -764,12 +726,12 @@ dependencies = [
 name = "auto-host-runtime"
 version = "0.1.0"
 dependencies = [
- "a2r-std",
  "auto-ace-session",
  "auto-atom",
  "auto-bindgen",
  "auto-diagnostics",
  "auto-media-core",
+ "auto-native-std",
  "auto-terminal-core",
  "auto-text-core",
  "auto-val",
@@ -844,6 +806,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "auto-native-std"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures",
+ "getrandom 0.2.17",
+ "redis",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "auto-omega"
 version = "0.1.0"
 dependencies = [
@@ -874,24 +854,6 @@ version = "0.1.0"
 dependencies = [
  "auto-atom",
  "auto-val",
-]
-
-[[package]]
-name = "auto-stdlib-assembly"
-version = "0.1.0"
-dependencies = [
- "a2r-std",
- "ace-semantics-contract",
- "auto-diagnostics",
- "auto-host-runtime",
- "auto-val",
- "dirs",
- "miette",
- "serde",
- "serde_json",
- "syn 2.0.119",
- "toml 0.8.2",
- "walkdir",
 ]
 
 [[package]]
@@ -975,16 +937,17 @@ dependencies = [
 name = "auto-ui-runtime"
 version = "0.2.0"
 dependencies = [
- "a2r-std",
  "accesskit",
  "accesskit_windows",
  "arboard",
  "auto-ace-config",
  "auto-ape",
  "auto-api-contract",
+ "auto-atom",
  "auto-diagnostics",
  "auto-host-runtime",
  "auto-media-core",
+ "auto-native-std",
  "auto-parser-core",
  "auto-terminal-core",
  "auto-text-core",
