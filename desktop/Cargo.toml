@@ -1,0 +1,30 @@
+[package]
+name = "auto-store"
+version = "0.1.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+auto-store-bridge = { path = "../bridge" }
+auto-man-install = { path = "../../auto-man/crates/auto-man-install" }
+auto-man-install-ui = { path = "../../auto-man/crates/auto-man-install-ui" }
+auto-ui-runtime = { path = "../../auto-ui/crates/auto-ui-runtime" }
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+
+[patch.crates-io]
+iced_widget = { path = "../../auto-ui/crates/patches/iced_widget" }
+iced_wgpu = { path = "../../auto-ui/crates/patches/iced_wgpu" }
+
+[profile.release]
+strip = true
+opt-level = "s"

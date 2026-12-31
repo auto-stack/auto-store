@@ -3,6 +3,7 @@
 /gen/
 /target/
 /bridge/target/
+/desktop/target/
 /node_modules/
 /.auto/
 /.ace/

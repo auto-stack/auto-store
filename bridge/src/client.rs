@@ -14,6 +14,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::icons::{icon_src_for_app, icon_stem_for_app};
 use crate::json::Value;
 
 pub const INTERFACE: &str = "auto.install/1";
@@ -29,12 +30,22 @@ pub struct Config {
     pub timeout: Duration,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            service_url: String::new(),
+            session_cred: String::new(),
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+}
+
 impl Config {
     pub fn from_env() -> Self {
         Self {
             service_url: std::env::var("AUTO_STORE_SERVICE_URL").unwrap_or_default(),
             session_cred: std::env::var("AUTO_STORE_SESSION_CRED").unwrap_or_default(),
-            timeout: DEFAULT_TIMEOUT,
+            ..Self::default()
         }
     }
 }
@@ -308,44 +319,6 @@ pub fn truncate_card_summary(raw: &str, max_cols: usize) -> String {
     format!("{prefix}...")
 }
 
-pub fn icon_stem_for_app(id: &str) -> &'static str {
-    match id {
-        "auto-edit" => "auto-edit",
-        "auto-explorer" => "file-manager",
-        "auto-scape" => "browser",
-        "auto-jade" => "jade-garden",
-        "auto-store" => "widgets-gallery",
-        "auto-input" => "config",
-        "auto-term" => "terminal",
-        "auto-calc" => "calculator",
-        "auto-notes" => "notes",
-        "auto-todo" => "todo",
-        "auto-calendar" => "calendar",
-        "auto-charts" => "charts",
-        "auto-launcher" => "launcher",
-        _ => "",
-    }
-}
-
-pub fn icon_src_for_app(id: &str) -> &'static str {
-    match icon_stem_for_app(id) {
-        "auto-edit" => "iconfile:auto-edit",
-        "file-manager" => "iconfile:file-manager",
-        "browser" => "iconfile:browser",
-        "jade-garden" => "iconfile:jade-garden",
-        "widgets-gallery" => "iconfile:widgets-gallery",
-        "config" => "iconfile:config",
-        "terminal" => "iconfile:terminal",
-        "calculator" => "iconfile:calculator",
-        "notes" => "iconfile:notes",
-        "todo" => "iconfile:todo",
-        "calendar" => "iconfile:calendar",
-        "charts" => "iconfile:charts",
-        "launcher" => "iconfile:launcher",
-        _ => "",
-    }
-}
-
 pub fn icon_http_url(base: &str, theme: &str, stem: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     if base.is_empty() || stem.is_empty() || !matches!(theme, "light" | "dark") {
@@ -463,6 +436,13 @@ pub struct InventoryEntryView {
 }
 
 impl InventoryEntryView {
+    fn is_store_app(&self) -> bool {
+        self.provider == "auto-pacs"
+            && self.scope == "user"
+            && self.ownership == "managed"
+            && !self.package_id.trim().is_empty()
+    }
+
     pub fn to_value(&self) -> Value {
         let mut o = Value::object();
         o.insert("provider", Value::Str(self.provider.clone()));
@@ -589,6 +569,13 @@ impl TaskView {
     }
 }
 
+struct PendingUninstall {
+    task_id: String,
+    package_id: String,
+    title: String,
+    missed_checks: u8,
+}
+
 #[derive(Default)]
 struct InnerState {
     session_state: String,
@@ -611,15 +598,57 @@ struct InnerState {
     active_plan: Option<PlanView>,
     plan_epoch: u64,
     last_task_id: String,
+    pending_uninstalls: Vec<PendingUninstall>,
     inventory_state_token: String,
     inventory_error: String,
     inventory: Vec<InventoryEntryView>,
     tasks_error: String,
-    tasks: Vec<TaskView>,
+    tasks: Vec<TaskView>, // newest first, including per-app status lookups
     status_message: String,
     upstream_plan_calls: u64,
     upstream_submit_calls: u64,
     upstream_retry_calls: u64,
+}
+
+impl InnerState {
+    // Only report receipts accepted by this window. Opening the store, loading
+    // history, or refreshing a task must never replay a previous success.
+    fn take_uninstall_notice(&mut self) -> Option<(bool, String)> {
+        for (index, pending) in self.pending_uninstalls.iter_mut().enumerate() {
+            let task = self.tasks.iter().find(|t| {
+                t.task_id == pending.task_id
+                    && t.op == "uninstall"
+                    && t.target_package_id == pending.package_id
+                    && t.target_provider == "auto-pacs"
+                    && t.target_scope == "user"
+            });
+            let name = &pending.title;
+            let notice = match task.filter(|_| self.tasks_error.is_empty()) {
+                Some(t) if t.state == "succeeded" && t.verified && self.inventory_error.is_empty() => {
+                    (true, format!("{name} 卸载成功"))
+                }
+                Some(t) if matches!(t.state.as_str(), "failed" | "interrupted" | "cancelled") => {
+                    (false, format!("{name} 未能卸载，请查看任务列表"))
+                }
+                Some(t) if matches!(t.state.as_str(), "queued" | "preparing" | "running" | "reconciling") => {
+                    pending.missed_checks = 0;
+                    continue;
+                }
+                // A terminal task can arrive before the inventory change. Allow
+                // several more reads, even when there are no running tasks.
+                _ => {
+                    pending.missed_checks += 1;
+                    if pending.missed_checks < 5 {
+                        continue;
+                    }
+                    (false, format!("{name} 卸载结果待核实，请刷新任务列表"))
+                }
+            };
+            self.pending_uninstalls.remove(index);
+            return Some(notice);
+        }
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -709,7 +738,7 @@ fn parse_catalog_entry(v: &Value) -> CatalogEntryView {
     } else {
         icon_raw.to_string()
     };
-    let icon_src = icon_src_for_app(&id).to_string();
+    let icon_src = icon_src_for_app(&id);
     let category_raw = v.get_str("category").unwrap_or("").trim();
     let category = if category_raw.is_empty() {
         fallback_category_for_id(&id).to_string()
@@ -990,13 +1019,18 @@ fn parse_task_view(v: &Value, inventory: &[InventoryEntryView]) -> TaskView {
         .and_then(|t| t.get_str("source"))
         .unwrap_or("")
         .to_string();
-    let after = v.get("after").filter(|x| !x.is_null());
-    let target_version = after
+    // Successful removal has no "after" entry. Display what was removed.
+    let snapshot = if op == "uninstall" {
+        v.get("before")
+    } else {
+        v.get("after")
+    };
+    let target_version = snapshot
         .and_then(|a| a.get_str("version"))
         .or_else(|| v.get_str("target_version"))
         .unwrap_or("")
         .to_string();
-    let install_path = after
+    let install_path = snapshot
         .and_then(|a| a.get_str("install_path"))
         .or_else(|| v.get_str("install_path"))
         .unwrap_or("")
@@ -1165,7 +1199,13 @@ fn parse_upstream_error(body: &str, status: u16, cred: &str) -> (String, String)
             .or_else(|| v.get("error").and_then(|e| e.get_str("message")))
             .unwrap_or("服务返回错误")
             .to_string();
-        return (code, redact(&message, cred));
+        let message = redact(&message, cred);
+        if code == "state_changed" {
+            if let Some(path) = message.strip_prefix("launcher path is already occupied: ") {
+                return (code, format!("启动器路径已被其他文件占用，未覆盖 {path}"));
+            }
+        }
+        return (code, message);
     }
     (
         format!("http_{status}"),
@@ -1511,10 +1551,12 @@ impl StoreClient {
             }
         };
         let state_token = parsed.get_str("state_token").unwrap_or("").to_string();
-        let entries: Vec<InventoryEntryView> = parsed
-            .get_array("entries")
-            .map(|arr| arr.iter().map(parse_inventory_entry).collect())
-            .unwrap_or_default();
+        let Some(raw_entries) = parsed.get_array("entries") else {
+            let msg = "已安装清单缺少 entries，无法核实安装状态";
+            self.inner.lock().unwrap().inventory_error = msg.into();
+            return err_response(200, "invalid_schema", msg);
+        };
+        let entries: Vec<_> = raw_entries.iter().map(parse_inventory_entry).collect();
         {
             let mut st = self.inner.lock().unwrap();
             st.inventory_state_token = state_token.clone();
@@ -1585,11 +1627,20 @@ impl StoreClient {
                 return err_response(200, "invalid_schema", &msg);
             }
         };
-        let raw_tasks = parsed.get_array("tasks").unwrap_or(&[]);
+        // AutoMan appends tasks. Reverse first so the stable sort also places
+        // later submissions first for equal or missing creation timestamps.
+        // Updating progress on an older task must not move it above a new one.
+        let mut raw_tasks: Vec<_> = parsed
+            .get_array("tasks")
+            .unwrap_or(&[])
+            .iter()
+            .rev()
+            .collect();
+        raw_tasks.sort_by_key(|task| std::cmp::Reverse(task.get_u64("created_at_ms")));
         let tasks = {
             let mut st = self.inner.lock().unwrap();
             let list: Vec<TaskView> = raw_tasks
-                .iter()
+                .into_iter()
                 .map(|t| parse_task_view(t, &st.inventory))
                 .collect();
             st.tasks = list.clone();
@@ -1725,12 +1776,7 @@ impl StoreClient {
         };
         let epoch = {
             let mut st = self.inner.lock().unwrap();
-            let managed_inv = st.inventory.iter().any(|inv| {
-                inv.provider == "auto-pacs"
-                    && inv.scope == "user"
-                    && inv.ownership == "managed"
-                    && inv.package_id == id
-            });
+            let managed_inv = st.inventory.iter().any(|inv| inv.is_store_app() && inv.package_id == id);
             if let Some(entry) = st.entries.iter().find(|e| e.id == id) {
                 let allowed = match op {
                     "update" => entry.can_update,
@@ -1823,7 +1869,7 @@ impl StoreClient {
             Ok(p) => p,
             Err(err) => return err,
         };
-        let key = {
+        let (key, plan) = {
             let mut st = self.inner.lock().unwrap();
             let Some(plan) = st.active_plan.clone() else {
                 st.status_message = "没有有效的预览计划，请重新预览".into();
@@ -1865,7 +1911,7 @@ impl StoreClient {
                 None => plan.idempotency_key.clone(),
             };
             st.upstream_submit_calls += 1;
-            stable_key
+            (stable_key, plan)
         };
 
         let mut body = Value::object();
@@ -1907,13 +1953,29 @@ impl StoreClient {
             Err(e) => return err_response(200, "invalid_schema", &redact(&e, &cred)),
         };
         let task_id = parsed.get_str("task_id").unwrap_or("").to_string();
+        if task_id.is_empty() {
+            let msg = "提交回执缺少任务编号，请核对任务列表";
+            self.inner.lock().unwrap().status_message = msg.into();
+            return err_response(200, "invalid_schema", msg);
+        }
         let receipt_status = parsed.get_str("status").unwrap_or("created").to_string();
         let task_state = parsed.get_str("state").unwrap_or("queued").to_string();
         {
             let mut st = self.inner.lock().unwrap();
             st.last_task_id = task_id.clone();
             st.active_plan = None;
-            st.status_message = format!("已受理任务 {task_id}（{receipt_status} · {task_state}）");
+            if plan.op == "uninstall" {
+                let title = if plan.title.is_empty() { plan.id } else { plan.title };
+                st.status_message = format!("正在卸载 {title}…");
+                st.pending_uninstalls.push(PendingUninstall {
+                    task_id: task_id.clone(),
+                    package_id: plan.package_id,
+                    title,
+                    missed_checks: 0,
+                });
+            } else {
+                st.status_message = format!("已受理任务 {task_id}（{receipt_status} · {task_state}）");
+            }
         }
         let _ = self.refresh_inventory();
         let _ = self.refresh_tasks();
@@ -2286,9 +2348,7 @@ impl StoreClient {
         {
             let mut st = self.inner.lock().unwrap();
             let installed = st.inventory.iter().any(|inv| {
-                inv.provider == "auto-pacs"
-                    && inv.ownership == "managed"
-                    && inv.package_id == trimmed
+                inv.is_store_app() && inv.package_id == trimmed
             });
             if !installed {
                 let msg = format!("应用 {trimmed} 尚未作为受管 AutoPacs 应用安装，无法打开");
@@ -2370,22 +2430,31 @@ impl StoreClient {
     }
 
     pub fn poll_status(&self) -> Value {
-        let ready = self.inner.lock().unwrap().session_ready;
-        if ready {
-            let q = self.inner.lock().unwrap().query.clone();
-            let _ = self.refresh_inventory();
-            let _ = self.refresh_tasks();
-            let active = self.inner.lock().unwrap().tasks.iter().any(|t| {
-                matches!(
-                    t.state.as_str(),
-                    "queued" | "preparing" | "running" | "reconciling"
-                )
-            });
-            if !active {
-                let _ = self.query_catalog(&q, None);
-            }
+        if !self.inner.lock().unwrap().session_ready {
+            return self.view();
         }
-        self.view()
+        let _ = self.refresh_inventory();
+        let _ = self.refresh_tasks();
+        let (query, active, notice) = {
+            let mut st = self.inner.lock().unwrap();
+            let active = st.tasks.iter().any(|t| {
+                matches!(t.state.as_str(), "queued" | "preparing" | "running" | "reconciling")
+            });
+            let notice = st.take_uninstall_notice();
+            if notice.is_some() && st.status_message.starts_with("正在卸载 ") {
+                st.status_message = format!("已连接 {INTERFACE}（{}）", st.service_base);
+            }
+            (st.query.clone(), active, notice)
+        };
+        if !active || matches!(notice, Some((true, _))) {
+            let _ = self.query_catalog(&query, None);
+        }
+        let mut view = self.view();
+        if let Some((success, message)) = notice {
+            view.insert("uninstall_notice", Value::Str(message));
+            view.insert("uninstall_success", Value::Bool(success));
+        }
+        view
     }
 
     pub fn reload_all(&self) -> Value {
@@ -2424,6 +2493,7 @@ impl StoreClient {
         );
         out.insert("service_base", Value::Str(st.service_base.clone()));
         out.insert("query", Value::Str(st.query.clone()));
+        out.insert("query_rev", Value::Int(st.latest_query_rev as i64));
         out.insert("catalog_revision", Value::Str(st.catalog_revision.clone()));
         out.insert(
             "catalog_revision_short",
@@ -2432,6 +2502,14 @@ impl StoreClient {
         out.insert("catalog_error", Value::Str(st.catalog_error.clone()));
         out.insert("selected_id", Value::Str(st.selected_id.clone()));
         out.insert("last_task_id", Value::Str(st.last_task_id.clone()));
+        // task_id is populated only by the current submission receipt.
+        out.insert("task_id", Value::Str(String::new()));
+        // Only the current action response carries a code and message.
+        out.insert("code", Value::Str(String::new()));
+        out.insert("message", Value::Str(String::new()));
+        out.insert("uninstall_pending", Value::Bool(!st.pending_uninstalls.is_empty()));
+        out.insert("uninstall_notice", Value::Str(String::new()));
+        out.insert("uninstall_success", Value::Bool(false));
         out.insert("inventory_error", Value::Str(st.inventory_error.clone()));
         out.insert("tasks_error", Value::Str(st.tasks_error.clone()));
         out.insert("status_message", Value::Str(st.status_message.clone()));
@@ -2456,7 +2534,7 @@ impl StoreClient {
                         && inv.package_id == view.package_id
                         && inv.scope == view.scope
                 });
-                let latest_task = st.tasks.iter().rev().find(|t| {
+                let latest_task = st.tasks.iter().find(|t| {
                     t.id == view.id
                         || (!view.package_id.is_empty()
                             && t.target_package_id == view.package_id
@@ -2479,7 +2557,15 @@ impl StoreClient {
                         view.ownership = inv.ownership.clone();
                     }
                 }
-                if let Some(t) = latest_active {
+                if view.provider != "auto-pacs" || view.scope != "user"
+                    || matches!(view.ownership.as_str(), "system" | "external")
+                    || inv_match.is_some_and(|inv| !inv.is_store_app())
+                {
+                    view.can_install = false;
+                    view.can_update = false;
+                    view.can_uninstall = false;
+                    view.install_state = "unavailable".into();
+                } else if let Some(t) = latest_active {
                     view.install_state = if t.op == "update" {
                         "updating".into()
                     } else if t.op == "uninstall" {
@@ -2512,6 +2598,9 @@ impl StoreClient {
                     };
                 } else if let Some(t) = latest_task {
                     match t.state.as_str() {
+                        "succeeded" if t.op == "uninstall" && t.verified => {
+                            view.install_state = if view.can_install { "available" } else { "unavailable" }.into();
+                        }
                         "succeeded" if t.verified => {
                             view.install_state = "installed".into();
                             view.active_task_id = t.task_id.clone();
@@ -2609,7 +2698,24 @@ impl StoreClient {
             .collect();
         let tasks_count = st.tasks.len() as i64;
         let active_tasks_count = active_tasks.len() as i64;
-        let installed_count = st.inventory.len() as i64;
+        // AutoMan also inventories third-party system packages. Keep its complete
+        // snapshot for reconciliation, but only expose entries managed by this store.
+        // This list is independent of search results and online catalog availability.
+        let store_inventory: Vec<_> = st.inventory.iter()
+            .filter(|inv| inv.is_store_app())
+            .map(|inv| {
+                let mut entry = inv.to_value();
+                let stem = icon_stem_for_app(&inv.package_id);
+                for theme in ["light", "dark"] {
+                    entry.insert(
+                        format!("icon_{theme}_url"),
+                        Value::Str(icon_http_url(&st.bridge_base_url, theme, stem)),
+                    );
+                }
+                entry
+            })
+            .collect();
+        let installed_count = store_inventory.len() as i64;
         let updates_count = count_updates as i64;
         let tasks_count_label = if tasks_count > 0 {
             tasks_count.to_string()
@@ -2646,11 +2752,22 @@ impl StoreClient {
             String::new()
         };
 
-        let featured = all_entries
-            .iter()
-            .find(|e| e.can_update)
-            .or_else(|| all_entries.iter().find(|e| e.provider == "auto-pacs"))
-            .or_else(|| all_entries.first());
+        // One compatible AutoPacs app per category, in catalog order within
+        // each priority. Active filters on Discover do not affect these picks.
+        let mut picks: Vec<_> = all_entries.iter().filter(|e| {
+            e.provider == "auto-pacs" && e.scope == "user"
+                && e.availability == "supported" && !e.package_id.is_empty()
+                && !matches!(e.ownership.as_str(), "external" | "system")
+                && e.install_state != "unavailable"
+        }).collect();
+        picks.sort_by_key(|e| !e.can_update);
+        let mut categories = std::collections::HashSet::new();
+        picks.retain(|e| categories.insert(e.category.as_str()));
+        let featured = picks.first().copied();
+        out.insert(
+            "featured_entries",
+            Value::Array(picks.into_iter().map(CatalogEntryView::to_value).collect()),
+        );
 
         out.insert("active_filter", Value::Str(active_filter.to_string()));
         out.insert("active_category", Value::Str(active_category.to_string()));
@@ -2705,13 +2822,14 @@ impl StoreClient {
             "featured_summary",
             Value::Str(featured.map(|e| e.summary.clone()).unwrap_or_default()),
         );
+        let brand = icon_stem_for_app("auto-store");
         out.insert(
             "brand_icon_light_url",
-            Value::Str(icon_http_url(&st.bridge_base_url, "light", "widgets-gallery")),
+            Value::Str(icon_http_url(&st.bridge_base_url, "light", brand)),
         );
         out.insert(
             "brand_icon_dark_url",
-            Value::Str(icon_http_url(&st.bridge_base_url, "dark", "widgets-gallery")),
+            Value::Str(icon_http_url(&st.bridge_base_url, "dark", brand)),
         );
         out.insert(
             "featured_icon",
@@ -2773,10 +2891,7 @@ impl StoreClient {
             "featured_active_task_id",
             Value::Str(featured.map(|e| e.active_task_id.clone()).unwrap_or_default()),
         );
-        out.insert(
-            "inventory",
-            Value::Array(st.inventory.iter().map(InventoryEntryView::to_value).collect()),
-        );
+        out.insert("inventory", Value::Array(store_inventory));
         out.insert(
             "tasks",
             Value::Array(st.tasks.iter().map(TaskView::to_value).collect()),
@@ -3354,6 +3469,59 @@ mod tests {
     }
 
     #[test]
+    fn installed_page_counts_only_managed_user_apps_even_offline() {
+        let client = StoreClient::new_with_base(
+            Config::default(),
+            "http://127.0.0.1:24680".into(),
+        );
+        let inventory = crate::json::parse(r#"[
+            {"provider":"winget","scope":"system","ownership":"external","package_id":"auto-edit"},
+            {"provider":"winget","scope":"user","ownership":"external","package_id":"auto-calc"},
+            {"provider":"auto-pacs","scope":"user","ownership":"external","package_id":"external"},
+            {"provider":"auto-pacs","scope":"system","ownership":"managed","package_id":"system"},
+            {"provider":"auto-pacs","scope":"user","ownership":"managed","package_id":""},
+            {"provider":"auto-pacs","scope":"user","ownership":"managed","package_id":"ash"},
+            {"provider":"auto-pacs","scope":"user","ownership":"managed","package_id":"auto-edit"}
+        ]"#).unwrap();
+        {
+            let mut st = client.inner.lock().unwrap();
+            st.catalog_error = "offline".into();
+            st.inventory = inventory.as_array().unwrap().iter().map(parse_inventory_entry).collect();
+        }
+        let view = client.set_filter("installed");
+        let apps = view.get_array("inventory").unwrap();
+        assert_eq!(view.get_i64("installed_count"), Some(2));
+        assert_eq!(view.get_str("installed_count_label"), Some("2"));
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].get_str("package_id"), Some("ash"));
+        assert_eq!(apps[1].get_str("package_id"), Some("auto-edit"));
+        assert_eq!(apps[1].get_str("icon_dark_url"), Some("http://127.0.0.1:24680/api/store/icon/dark/auto-edit.png"));
+        assert!(view.get_array("visible_entries").unwrap().is_empty());
+        assert_eq!(client.inner.lock().unwrap().inventory.len(), 7);
+    }
+
+    #[test]
+    fn featured_uses_one_supported_official_app_per_category_without_discover_filters() {
+        let client = StoreClient::new(Config::default());
+        let catalog = crate::json::parse(r#"[
+            {"id":"tool","category":"tools","availability":"supported","mapping":{"provider":"winget","scope":"user"},"installed":{"ownership":"external","version":"1"}},
+            {"id":"ext","category":"ext","availability":"supported","mapping":{"provider":"auto-pacs","scope":"user"},"installed":{"ownership":"external","version":"1"}},
+            {"id":"auto-edit","category":"editor","availability":"supported","mapping":{"provider":"auto-pacs","scope":"user"},"actions":["install"]},
+            {"id":"auto-jade","category":"editor","availability":"supported","mapping":{"provider":"auto-pacs","scope":"user","version":"2"},"installed":{"version":"1","ownership":"managed"},"actions":["update"]},
+            {"id":"auto-calc","category":"utilities","availability":"supported","mapping":{"provider":"auto-pacs","scope":"user"},"actions":["install"]}
+        ]"#).unwrap();
+        client.inner.lock().unwrap().entries = catalog.as_array().unwrap().iter().map(parse_catalog_entry).collect();
+        let _ = client.set_category("browser");
+        let view = client.set_filter("installed");
+        assert!(view.get_array("visible_entries").unwrap().is_empty());
+        assert_eq!(view.get_str("filter_installed_label"), Some("已安装 (1)"));
+        let picks = view.get_array("featured_entries").unwrap();
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].get_str("id"), Some("auto-jade"));
+        assert_eq!(picks[1].get_str("id"), Some("auto-calc"));
+    }
+
+    #[test]
     fn filter_and_counts_and_featured_spotlight_work() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -3402,6 +3570,50 @@ mod tests {
         let v_other = client.set_filter("other");
         assert_eq!(v_other.get_array("visible_entries").unwrap()[0].get_str("id"), Some("cpp"));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn newest_submission_heads_both_task_lists_and_drives_card_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).unwrap();
+            let body = r#"{"tasks":[
+                {"task_id":"legacy-a","id":"demo","state":"failed"},
+                {"task_id":"legacy-b","id":"demo","state":"failed"},
+                {"task_id":"same-ms","id":"demo","state":"failed","created_at_ms":5000000000},
+                {"task_id":"new","id":"demo","op":"uninstall","state":"running","created_at_ms":5000000000},
+                {"task_id":"old","id":"demo","state":"failed","created_at_ms":4000000000,"updated_at_ms":6000000000}
+            ]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ).unwrap();
+        });
+        let client = StoreClient::new(Config::default());
+        {
+            let mut st = client.inner.lock().unwrap();
+            st.session_ready = true;
+            st.service_port = Some(port);
+            let item = crate::json::parse(
+                r#"{"id":"demo","availability":"supported","mapping":{"provider":"auto-pacs","package_id":"demo","scope":"user"}}"#,
+            ).unwrap();
+            st.entries.push(parse_catalog_entry(&item));
+        }
+        let response = client.refresh_tasks();
+        handle.join().unwrap();
+        let view = client.view();
+        assert_eq!(response.get_array("tasks"), view.get_array("tasks"));
+        let ids: Vec<_> = view.get_array("tasks").unwrap().iter()
+            .map(|task| task.get_str("task_id").unwrap())
+            .collect();
+        assert_eq!(ids, ["new", "same-ms", "old", "legacy-b", "legacy-a"]);
+        let card = &view.get_array("entries").unwrap()[0];
+        assert_eq!(card.get_str("active_task_id"), Some("new"));
+        assert_eq!(card.get_str("install_state"), Some("uninstalling"));
     }
 
     #[test]
@@ -3680,6 +3892,55 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_notice_never_replays_history_or_reports_failure_as_success() {
+        let target = r#""target":{"provider":"auto-pacs","package_id":"demo","scope":"user"}"#;
+        let task = |id: &str, state: &str| {
+            let data = format!(
+                r#"{{"task_id":"{id}","op":"uninstall","state":"{state}",{target}}}"#
+            );
+            parse_task_view(&crate::json::parse(&data).unwrap(), &[])
+        };
+        let mut st = InnerState::default();
+        st.tasks.push(task("previous", "succeeded"));
+        assert!(st.take_uninstall_notice().is_none());
+        st.pending_uninstalls.push(PendingUninstall {
+            task_id: "current".into(),
+            package_id: "demo".into(),
+            title: "Demo".into(),
+            missed_checks: 0,
+        });
+        assert!(st.take_uninstall_notice().is_none());
+        st.tasks.push(task("current", "running"));
+        assert!(st.take_uninstall_notice().is_none());
+        st.tasks[1] = task("current", "failed");
+        assert!(!st.take_uninstall_notice().unwrap().0);
+        assert!(st.take_uninstall_notice().is_none());
+    }
+
+    #[test]
+    fn uninstall_notice_requires_fresh_inventory_and_tasks_and_is_consumed_once() {
+        let raw = crate::json::parse(
+            r#"{"task_id":"new","op":"uninstall","state":"succeeded","target":{"provider":"auto-pacs","package_id":"demo","scope":"user"}}"#
+        ).unwrap();
+        let mut st = InnerState::default();
+        st.tasks.push(parse_task_view(&raw, &[]));
+        st.pending_uninstalls.push(PendingUninstall {
+            task_id: "new".into(),
+            package_id: "demo".into(),
+            title: "Demo".into(),
+            missed_checks: 0,
+        });
+        st.inventory_error = "offline".into();
+        assert!(st.take_uninstall_notice().is_none());
+        st.inventory_error.clear();
+        st.tasks_error = "offline".into();
+        assert!(st.take_uninstall_notice().is_none());
+        st.tasks_error.clear();
+        assert_eq!(st.take_uninstall_notice(), Some((true, "Demo 卸载成功".into())));
+        assert!(st.take_uninstall_notice().is_none());
+    }
+
+    #[test]
     fn uninstall_plan_requires_confirm_and_reconciles_absent_inventory() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -3875,10 +4136,9 @@ mod tests {
             v.get_str("brand_icon_dark_url"),
             Some("http://127.0.0.1:24680/api/store/icon/dark/widgets-gallery.png")
         );
-        assert_eq!(
-            v.get_str("featured_icon_light_url"),
-            Some("http://127.0.0.1:24680/api/store/icon/light/file-manager.png")
-        );
+        // Unsupported apps have icons in Discover but are never official picks.
+        assert_eq!(v.get_bool("has_featured"), Some(false));
+        assert!(v.get_array("featured_entries").unwrap().is_empty());
         assert_eq!(
             v.get_str("selected_icon_dark_url"),
             Some("http://127.0.0.1:24680/api/store/icon/dark/file-manager.png")

@@ -6,7 +6,7 @@
 //     [--approvals <approved-repositories.json>] [--release-notes <text>]
 //     [--arch <aarch64|x86_64>]
 
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,33 +26,10 @@ function defaultBridgePath() {
 function copyThemesDir(srcDir, dstDir) {
   if (!existsSync(srcDir)) throw new Error(`missing vendor/themes directory: ${srcDir}`);
   mkdirSync(dstDir, { recursive: true });
-  for (const name of readdirSync(srcDir)) {
+  for (const name of ["pac.at", "themes.at", "theme-package.json"]) {
     const src = join(srcDir, name);
-    const stat = lstatSync(src);
-    if (stat.isSymbolicLink()) {
-      throw new Error(`symlink is not allowed in vendor/themes: ${src}`);
-    }
-    if (stat.isFile()) {
-      cpSync(src, join(dstDir, name));
-    }
-  }
-}
-
-function copyTreeNoSymlinks(srcDir, dstDir, label) {
-  if (!existsSync(srcDir)) throw new Error(`missing ${label} directory: ${srcDir}`);
-  mkdirSync(dstDir, { recursive: true });
-  for (const name of readdirSync(srcDir)) {
-    const src = join(srcDir, name);
-    const dst = join(dstDir, name);
-    const stat = lstatSync(src);
-    if (stat.isSymbolicLink()) {
-      throw new Error(`symlink is not allowed in ${label}: ${src}`);
-    }
-    if (stat.isDirectory()) {
-      copyTreeNoSymlinks(src, dst, label);
-    } else if (stat.isFile()) {
-      cpSync(src, dst);
-    }
+    if (!lstatSync(src).isFile()) throw new Error(`expected a regular file: ${src}`);
+    cpSync(src, join(dstDir, name));
   }
 }
 
@@ -100,7 +77,6 @@ export function packageAutoStoreLinux({
     cpSync(join(repoRoot, "src", "front", "app.at"), join(inputDir, "src", "front", "app.at"));
     cpSync(join(repoRoot, "src", "back", "api.at"), join(inputDir, "src", "back", "api.at"));
     copyThemesDir(join(repoRoot, "vendor", "themes"), join(inputDir, "vendor", "themes"));
-    copyTreeNoSymlinks(join(repoRoot, "assets", "icons"), join(inputDir, "assets", "icons"), "assets/icons");
     cpSync(effectivePac, join(inputDir, "pac.at"));
 
     return packagePayload({
